@@ -1,0 +1,1005 @@
+//! tn20k-gui - a window for the Tang Nano 20K's 6809 machine: the disk images,
+//! the console, and the files inside the images. GPL-3.0-or-later.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod engine;
+
+use chrono::{Datelike, Timelike};
+use eframe::egui::{self, vec2, Color32, Key, RichText};
+use engine::{code, Cmd, Engine, Start, State};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+use tn20k::rbf::{from_os9_text, looks_like_text, make_name, to_os9_text, Entry, Volume, FILE_ATTR};
+
+const AMBER: Color32 = Color32::from_rgb(0xff, 0xb0, 0x00);
+const BRIGHT: Color32 = Color32::from_rgb(0xff, 0xe0, 0x90);
+const SCREEN: [usize; 2] = [720, 400];
+
+/// egui's own fonts have no Japanese, which file names may have; take the system's.
+fn fonts(ctx: &egui::Context) {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let windir = std::env::var("WINDIR").unwrap_or("C:\\Windows".into());
+    let paths = [
+        format!("{windir}\\Fonts\\YuGothM.ttc"),
+        format!("{windir}\\Fonts\\meiryo.ttc"),
+        format!("{windir}\\Fonts\\msgothic.ttc"),
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc".into(),
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc".into(),
+        format!("{home}/.local/share/fonts/NotoSansCJKjp-Regular.otf"),
+        std::env::var("TN20K_FONT").unwrap_or_default(),
+    ];
+    let font = paths.iter().rev().find_map(|p| std::fs::read(p).ok());
+    if let Some(f) = font {
+        let mut d = egui::FontDefinitions::default();
+        d.font_data.insert("system".into(), egui::FontData::from_owned(f).into());
+        for family in d.families.values_mut() {
+            family.push("system".into());
+        }
+        ctx.set_fonts(d);
+    }
+}
+
+/// The HDMI console's font.
+fn font() -> &'static [u8] {
+    static FONT: OnceLock<Vec<u8>> = OnceLock::new();
+    FONT.get_or_init(|| include_str!("../../common/font8x16.hex").split_whitespace().filter_map(|h| u8::from_str_radix(h, 16).ok()).collect())
+}
+
+/// The screen as common/term80x25.v draws it: cells of 9 x 16.
+fn draw(s: &vt100::Screen, cursor: bool) -> egui::ColorImage {
+    let mut px = vec![Color32::BLACK; SCREEN[0] * SCREEN[1]];
+    let at = s.cursor_position();
+    for row in 0..25u16 {
+        for col in 0..80u16 {
+            let Some(cell) = s.cell(row, col) else { continue };
+            let c = code(cell.contents().chars().next());
+            let color = if cell.bold() { BRIGHT } else { AMBER };
+            let flip = cell.inverse() ^ (cursor && !s.hide_cursor() && at == (row, col));
+            for y in 0..16 {
+                let bits = font().get(usize::from(c) * 16 + y).copied().unwrap_or(0);
+                // line drawing characters reach the next cell
+                let bits = u16::from(bits) << 1 | u16::from(c >> 5 == 6 && bits & 1 != 0);
+                for x in 0..9 {
+                    let on = bits & (0x100 >> x) != 0 || cell.underline() && y == 14;
+                    if on ^ flip {
+                        px[(usize::from(row) * 16 + y) * SCREEN[0] + usize::from(col) * 9 + x] = color;
+                    }
+                }
+            }
+        }
+    }
+    egui::ColorImage::new(SCREEN, px)
+}
+
+/// What the window's keyboard sends, and whether it is a pasted text.
+fn key_bytes(e: &egui::Event) -> Option<(Vec<u8>, bool)> {
+    use egui::Event;
+    let s: &[u8] = match e {
+        Event::Text(t) => return Some((t.bytes().filter(u8::is_ascii).collect(), false)),
+        Event::Paste(t) => return Some((to_os9_text(t.as_bytes()).into_iter().filter(u8::is_ascii).collect(), true)),
+        // egui makes these of Ctrl-C and Ctrl-X
+        Event::Copy => b"\x03",
+        Event::Cut => b"\x18",
+        Event::Key { key, pressed: true, modifiers, .. } => match key {
+            Key::Enter => b"\r",
+            Key::Backspace => b"\x08", // what OS-9 deletes with
+            Key::Tab => b"\t",
+            Key::Escape => b"\x1b",
+            Key::Delete => b"\x7f",
+            Key::ArrowUp => b"\x1b[A",
+            Key::ArrowDown => b"\x1b[B",
+            Key::ArrowRight => b"\x1b[C",
+            Key::ArrowLeft => b"\x1b[D",
+            k if modifiers.ctrl && !modifiers.alt => {
+                let n = k.name().as_bytes();
+                if n.len() != 1 || !n[0].is_ascii_alphabetic() {
+                    return None;
+                }
+                return Some((vec![n[0] & 0x1f], false));
+            }
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some((s.to_vec(), false))
+}
+
+fn now() -> [u8; 5] {
+    let n = chrono::Local::now();
+    [(n.year() - 1900).clamp(0, 255) as u8, n.month() as u8, n.day() as u8, n.hour() as u8, n.minute() as u8]
+}
+
+/// One of the user's images.
+struct Item {
+    path: String,
+    keep: bool,
+    about: String,
+    bootable: bool,
+}
+
+impl Item {
+    fn new(path: String, keep: bool) -> Item {
+        let mut i = Item { path, keep, about: String::new(), bootable: false };
+        i.look();
+        i
+    }
+
+    fn look(&mut self) {
+        (self.about, self.bootable) = match Volume::open(&self.path) {
+            Ok(v) => (format!("{}  {}", v.name(), if v.bootable() { "boots" } else { "data only" }), v.bootable()),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => ("not a NitrOS-9 disk".into(), false),
+            Err(e) => (e.to_string(), false),
+        };
+    }
+
+    fn name(&self) -> String {
+        file_name(Path::new(&self.path))
+    }
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+/// A question over the window.
+enum Ask {
+    Delete(Vec<String>),
+    /// Files from the PC whose names are taken: put them in place?
+    Overwrite(Vec<PathBuf>, Vec<String>),
+    NewDir(String),
+}
+
+#[derive(PartialEq, Clone, Copy)]
+enum Tab {
+    Screen,
+    Files,
+}
+
+/// The open directory of the chosen image.
+#[derive(Default)]
+struct Browser {
+    path: String,
+    /// The directories from the root down, without the root.
+    at: Vec<(String, u32)>,
+    root: u32,
+    files: Vec<Entry>,
+    free: usize,
+    chosen: BTreeSet<String>,
+    error: Option<String>,
+}
+
+impl Browser {
+    fn dir(&self) -> u32 {
+        self.at.last().map_or(self.root, |d| d.1)
+    }
+
+    fn load(&mut self) {
+        self.files.clear();
+        self.error = None;
+        let r = Volume::open(&self.path).and_then(|v| {
+            self.root = v.root();
+            self.free = v.free_sectors() * 256;
+            v.list(self.dir())
+        });
+        match r {
+            Ok(f) => self.files = f,
+            Err(_) if !self.at.is_empty() => {
+                self.at.clear(); // the directory is gone
+                self.load();
+            }
+            Err(e) => self.error = Some(e.to_string()),
+        }
+        let names: BTreeSet<_> = self.files.iter().map(|f| f.name.clone()).collect();
+        self.chosen.retain(|n| names.contains(n));
+    }
+
+    /// A change on a fresh copy of the volume, then into the file.
+    fn change(&mut self, f: impl FnOnce(&mut Volume, u32) -> std::io::Result<()>) -> Result<(), String> {
+        let dir = self.dir();
+        let r = Volume::open(&self.path).and_then(|mut v| {
+            f(&mut v, dir)?;
+            v.save(&self.path)
+        });
+        self.load();
+        r.map_err(|e| e.to_string())
+    }
+}
+
+struct Options {
+    image: Option<String>,
+    start: bool,
+    discard: bool,
+    files: bool,
+    port: Option<String>,
+    ice_port: u16,
+    typed: Option<String>,
+    screenshot: Option<PathBuf>,
+    after: f32,
+}
+
+struct App {
+    engine: Engine,
+    items: Vec<Item>,
+    chosen: Option<usize>,
+    tab: Tab,
+    browser: Browser,
+    port: Option<String>,
+    ports: Vec<String>,
+    slow: bool,
+    set_clock: bool,
+    text_ends: bool,
+    ask: Option<Ask>,
+    message: Option<(bool, String)>,
+    /// Images changed here since the machine last booted: it must not go on
+    /// with what it remembers of them.
+    stale: BTreeSet<String>,
+    /// The image the machine booted from.
+    booted: Option<String>,
+    texture: Option<egui::TextureHandle>,
+    texture_of: (u64, bool),
+    shot: Option<(Instant, PathBuf)>,
+    typed: Option<(Instant, String)>,
+}
+
+impl App {
+    fn new(cc: &eframe::CreationContext<'_>, o: Options) -> App {
+        fonts(&cc.egui_ctx);
+        cc.egui_ctx.set_theme(egui::Theme::Dark);
+        cc.egui_ctx.all_styles_mut(|s| {
+            s.spacing.button_padding = vec2(10.0, 5.0);
+            s.spacing.item_spacing = vec2(8.0, 7.0);
+            s.visuals.selection.bg_fill = Color32::from_rgb(0x6b, 0x4a, 0x00);
+            s.visuals.selection.stroke.color = BRIGHT;
+        });
+        let stored = |k: &str| cc.storage.and_then(|s| s.get_string(k));
+        let mut items: Vec<Item> = if o.screenshot.is_some() { String::new() } else { stored("images").unwrap_or_default() }
+            .lines()
+            .filter_map(|l| l.split_once('|').map(|(k, p)| Item::new(p.into(), k == "1")))
+            .collect();
+        let mut chosen = (!items.is_empty()).then_some(0);
+        if let Some(p) = o.image {
+            let p = std::path::absolute(&p).map_or(p, |a| a.to_string_lossy().into_owned());
+            items.retain(|i| i.path != p);
+            items.push(Item::new(p, !o.discard));
+            chosen = Some(items.len() - 1);
+        }
+        let ctx = cc.egui_ctx.clone();
+        let mut app = App {
+            engine: Engine::new(o.ice_port, move || ctx.request_repaint()),
+            items,
+            chosen,
+            tab: if o.files { Tab::Files } else { Tab::Screen },
+            browser: Browser::default(),
+            port: o.port,
+            ports: Vec::new(),
+            slow: stored("slow").as_deref() == Some("1"),
+            set_clock: stored("clock").as_deref() != Some("0"),
+            text_ends: true,
+            ask: None,
+            message: None,
+            stale: BTreeSet::new(),
+            booted: None,
+            texture: None,
+            texture_of: (u64::MAX, false),
+            shot: o.screenshot.map(|p| (Instant::now() + Duration::from_secs_f32(o.after), p)),
+            typed: o.typed.map(|s| (Instant::now() + Duration::from_secs_f32(o.after / 2.0), s)),
+        };
+        app.open_browser();
+        if o.start {
+            app.start(true);
+        }
+        app
+    }
+
+    fn open_browser(&mut self) {
+        let path = self.chosen.map(|i| self.items[i].path.clone()).unwrap_or_default();
+        if path != self.browser.path {
+            self.browser = Browser { path, ..Browser::default() };
+            if !self.browser.path.is_empty() {
+                self.browser.load();
+            }
+        }
+    }
+
+    fn say(&mut self, r: Result<String, String>) {
+        self.message = Some(match r {
+            Ok(s) => (true, s),
+            Err(s) => (false, s),
+        });
+    }
+
+    fn start(&mut self, reset: bool) {
+        let Some(i) = self.chosen else { return };
+        let item = &self.items[i];
+        self.message = None;
+        if reset {
+            self.stale.clear();
+            self.booted = Some(item.path.clone());
+        }
+        self.engine.send(Cmd::Start(Start {
+            port: self.port.clone(),
+            path: item.path.clone(),
+            keep: item.keep,
+            baud: if self.slow { 115_200 } else { 921_600 },
+            reset,
+            set_clock: self.set_clock,
+        }));
+        self.tab = Tab::Screen;
+    }
+
+    fn add(&mut self, paths: Vec<PathBuf>) {
+        for p in paths {
+            let p = p.to_string_lossy().into_owned();
+            let at = self.items.iter().position(|i| i.path == p).unwrap_or_else(|| {
+                self.items.push(Item::new(p, true));
+                self.items.len() - 1
+            });
+            self.chosen = Some(at);
+        }
+        self.open_browser();
+    }
+
+    fn copy_image(&mut self) {
+        let Some(i) = self.chosen else { return };
+        let from = PathBuf::from(&self.items[i].path);
+        let stem = from.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+        let ext = from.extension().map_or_else(|| "img".into(), |s| s.to_string_lossy().into_owned());
+        let mut d = rfd::FileDialog::new().set_file_name(format!("{stem}-copy.{ext}"));
+        if let Some(p) = from.parent() {
+            d = d.set_directory(p);
+        }
+        let Some(to) = d.save_file() else { return };
+        let busy = self.engine.shared().path.clone();
+        if self.items.iter().any(|i| Path::new(&i.path) == to && Some(&i.path) == busy.as_ref()) || to == from {
+            return self.say(Err("cannot write over the image in use or the original".into()));
+        }
+        match std::fs::copy(&from, &to) {
+            Ok(_) => {
+                self.say(Ok(format!("{}: {}", "copied to", to.display())));
+                let p = to.to_string_lossy().into_owned();
+                self.stale.insert(p.clone());
+                self.items.retain(|i| i.path != p);
+                self.browser = Browser::default();
+                self.add(vec![to]);
+            }
+            Err(e) => self.say(Err(format!("{}: {e}", to.display()))),
+        }
+    }
+
+    // files
+
+    fn export(&mut self) {
+        let chosen: Vec<Entry> = self.browser.files.iter().filter(|f| !f.is_dir() && self.browser.chosen.contains(&f.name)).cloned().collect();
+        let to = match &chosen[..] {
+            [] => return,
+            [one] => rfd::FileDialog::new().set_file_name(&one.name).save_file().map(|p| vec![p]),
+            many => rfd::FileDialog::new().pick_folder().map(|d| many.iter().map(|f| d.join(&f.name)).collect()),
+        };
+        let Some(to) = to else { return };
+        if chosen.len() > 1 {
+            if let Some(p) = to.iter().find(|p| p.exists()) {
+                return self.say(Err(format!("{}: {}", "stopped, as the PC has a file of this name", p.display())));
+            }
+        }
+        let text = self.text_ends;
+        let r = Volume::open(&self.browser.path).and_then(|v| {
+            for (f, p) in chosen.iter().zip(&to) {
+                let d = v.read(f.fd)?;
+                std::fs::write(p, if text && looks_like_text(&d) { from_os9_text(&d) } else { d })?;
+            }
+            Ok(())
+        });
+        self.say(r.map(|()| format!("{} {}", chosen.len(), "file(s) copied to the PC")).map_err(|e| e.to_string()));
+    }
+
+    fn import(&mut self, paths: Vec<PathBuf>) {
+        let taken: Vec<String> = paths
+            .iter()
+            .map(|p| make_name(&file_name(p)))
+            .filter(|n| self.browser.files.iter().any(|f| f.name.eq_ignore_ascii_case(n)))
+            .collect();
+        if taken.is_empty() {
+            self.import_now(paths);
+        } else {
+            self.ask = Some(Ask::Overwrite(paths, taken));
+        }
+    }
+
+    fn import_now(&mut self, paths: Vec<PathBuf>) {
+        let text = self.text_ends;
+        let n = paths.len();
+        // all of them or none
+        let r = self.browser.change(|v, dir| {
+            for p in &paths {
+                let d = std::fs::read(p)?;
+                let d = if text && looks_like_text(&d) { to_os9_text(&d) } else { d };
+                let name = make_name(&file_name(p));
+                if v.find(dir, &name)?.is_some() {
+                    v.replace(dir, &name, &d, now())?;
+                } else {
+                    // OS-9 programs start with 87CD and must be executable
+                    let attr = if d.starts_with(&[0x87, 0xcd]) { FILE_ATTR | 0x24 } else { FILE_ATTR };
+                    v.add(dir, &name, &d, attr, now())?;
+                }
+            }
+            Ok(())
+        });
+        self.changed(r, format!("{n} {}", "file(s) copied into the image"));
+    }
+
+    fn changed(&mut self, r: Result<(), String>, done: String) {
+        if r.is_ok() {
+            self.stale.insert(self.browser.path.clone());
+        }
+        self.say(r.map(|()| done));
+        if let Some(i) = self.chosen {
+            self.items[i].look();
+        }
+    }
+
+    fn question(&mut self, ctx: &egui::Context) {
+        let Some(mut ask) = self.ask.take() else { return };
+        let mut answer = None;
+        let r = egui::Modal::new(egui::Id::unique("ask")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            let yes = match &mut ask {
+                Ask::Delete(names) => {
+                    ui.heading("Delete from the image?");
+                    ui.label(names.join(", "));
+                    ui.label("This cannot be undone.");
+                    "Delete"
+                }
+                Ask::Overwrite(_, names) => {
+                    ui.heading("Replace?");
+                    ui.label(names.join(", "));
+                    ui.label("The image has files of these names. This cannot be undone.");
+                    "Replace"
+                }
+                Ask::NewDir(name) => {
+                    ui.heading("New directory");
+                    ui.text_edit_singleline(name).request_focus();
+                    if ui.input(|i| i.key_pressed(Key::Enter)) {
+                        answer = Some(true);
+                    }
+                    "Create"
+                }
+            };
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(yes).clicked() {
+                    answer = Some(true);
+                }
+                if ui.button("Cancel").clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        match (answer, ask) {
+            (Some(true), Ask::Delete(names)) => {
+                let n = names.len();
+                let r = self.browser.change(|v, dir| names.iter().try_for_each(|n| v.delete(dir, n)));
+                self.changed(r, format!("{n} {}", "deleted"));
+            }
+            (Some(true), Ask::Overwrite(paths, _)) => self.import_now(paths),
+            (Some(true), Ask::NewDir(name)) => {
+                let r = self.browser.change(|v, dir| v.make_dir(dir, name.trim(), now()).map(drop));
+                self.changed(r, format!("{name}: {}", "created"));
+            }
+            (None, ask) if !r.should_close() => self.ask = Some(ask),
+            _ => {}
+        }
+    }
+
+    // the window's parts
+
+    fn library(&mut self, ui: &mut egui::Ui, state: State, busy: Option<&str>) {
+        ui.add_space(6.0);
+        ui.heading("Images");
+        let mut choose = None;
+        egui::ScrollArea::vertical().max_height((ui.available_height() - 250.0).max(120.0)).show(ui, |ui| {
+            if self.items.is_empty() {
+                ui.label("Add a NitrOS-9 image (.img / .dsk), or drop the file here.");
+            }
+            for (i, item) in self.items.iter().enumerate() {
+                let running = busy == Some(&item.path);
+                let mut job = egui::text::LayoutJob::default();
+                let style = ui.style();
+                let mark = if running { "> " } else { "" };
+                let name_color = if running { AMBER } else { style.visuals.strong_text_color() };
+                job.append(&format!("{mark}{}\n", item.name()), 0.0, egui::TextFormat::simple(egui::FontId::proportional(14.0), name_color));
+                job.append(&item.about, 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.5), style.visuals.text_color()));
+                job.wrap.max_width = ui.available_width() - 20.0;
+                let b = egui::Button::selectable(self.chosen == Some(i), job).min_size(vec2(ui.available_width(), 0.0));
+                if ui.add(b).on_hover_text(&item.path).clicked() {
+                    choose = Some(i);
+                }
+            }
+        });
+        if let Some(i) = choose {
+            self.chosen = Some(i);
+            self.open_browser();
+        }
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Add…").clicked() {
+                if let Some(p) = rfd::FileDialog::new().add_filter("NitrOS-9", &["img", "dsk", "os9"]).add_filter("*", &["*"]).pick_files() {
+                    self.add(p);
+                }
+            }
+            let Some(i) = self.chosen else { return };
+            let used = busy == Some(&self.items[i].path);
+            if ui.add_enabled(!used, egui::Button::new("Copy…")).clicked() {
+                self.copy_image();
+            }
+            let r = ui.add_enabled(!used, egui::Button::new("Remove"));
+            if r.on_hover_text("The file stays").clicked() {
+                self.items.remove(i);
+                self.chosen = (!self.items.is_empty()).then(|| i.min(self.items.len() - 1));
+                self.open_browser();
+            }
+        });
+        if let Some(item) = self.chosen.and_then(|i| self.items.get_mut(i)) {
+            let used = busy == Some(&item.path);
+            ui.add_enabled(!used, egui::Checkbox::new(&mut item.keep, "Keep what the OS writes"))
+                .on_hover_text("If not, what the OS writes is lost at the end");
+        }
+        ui.separator();
+        ui.add_enabled_ui(state == State::Idle, |ui| {
+            ui.horizontal(|ui| {
+                let label = ui.label("Port");
+                let auto = "find the board";
+                let r = egui::ComboBox::from_id_salt("port").selected_text(self.port.as_deref().unwrap_or(auto)).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.port, None, auto);
+                    for p in &self.ports {
+                        ui.selectable_value(&mut self.port, Some(p.clone()), p);
+                    }
+                });
+                if r.response.labelled_by(label.id).clicked() {
+                    self.ports = tn20k::link::ports();
+                }
+            });
+            ui.checkbox(&mut self.set_clock, "Answer the question for the time");
+            ui.checkbox(&mut self.slow, "Slow line (115200)");
+        });
+        if let Err(e) = &self.engine.shared().ice {
+            ui.weak(format!("ICE: {e}"));
+        }
+    }
+
+    fn controls(&mut self, ui: &mut egui::Ui, state: State) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if state == State::Idle {
+                let item = self.chosen.and_then(|i| self.items.get(i));
+                let boots = item.is_some_and(|i| i.bootable);
+                let again = item.is_some_and(|i| self.booted.as_ref() == Some(&i.path) && !self.stale.contains(&i.path) && i.keep);
+                let b = egui::Button::new(RichText::new("Boot").color(Color32::BLACK).strong()).fill(AMBER);
+                if ui.add_enabled(boots, b).clicked() {
+                    self.start(true);
+                }
+                if again && ui.button("Go on").on_hover_text("Without a reset, from where it stopped").clicked() {
+                    self.start(false);
+                }
+            } else {
+                let on = state == State::Running;
+                if ui.add_enabled(on, egui::Button::new("Stop")).clicked() {
+                    self.engine.send(Cmd::Stop);
+                }
+                if ui.add_enabled(on, egui::Button::new("Reset")).clicked() {
+                    self.engine.send(Cmd::Reset);
+                }
+            }
+            ui.separator();
+            ui.selectable_value(&mut self.tab, Tab::Screen, "Screen");
+            if ui.selectable_value(&mut self.tab, Tab::Files, "Files").clicked() && !self.browser.path.is_empty() {
+                self.browser.load();
+            }
+            let s = self.engine.shared();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| match state {
+                State::Idle => {
+                    ui.weak("stopped");
+                }
+                State::Connecting => {
+                    ui.weak("connecting…");
+                    ui.spinner();
+                }
+                State::Running => {
+                    ui.weak(format!("{}   {} {}   {} {}", s.line, "read", s.reads, "written", s.writes));
+                }
+            });
+        });
+        ui.add_space(4.0);
+    }
+
+    fn screen(&mut self, ui: &mut egui::Ui, state: State) {
+        let size = ui.available_size();
+        let k = (size.x / SCREEN[0] as f32).min(size.y / SCREEN[1] as f32);
+        // whole pixels are sharp, when they waste little
+        let px = ui.ctx().pixels_per_point();
+        let k = if k * px >= 1.0 && (k * px).fract() < 0.25 { (k * px).floor() / px } else { k };
+        let (area, r) = ui.allocate_exact_size(size, egui::Sense::click());
+        ui.painter().rect_filled(area, 0.0, Color32::BLACK);
+        if r.clicked() || ui.memory(|m| m.focused().is_none()) && self.ask.is_none() {
+            r.request_focus();
+        }
+        let filter = egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true };
+        ui.memory_mut(|m| m.set_focus_lock_filter(r.id, filter));
+        if r.has_focus() && state == State::Running {
+            for (k, slowly) in ui.input(|i| i.events.iter().filter_map(key_bytes).collect::<Vec<_>>()) {
+                self.engine.send(if slowly { Cmd::Type(k) } else { Cmd::Keys(k) });
+            }
+        }
+        let blink = state == State::Running && ui.input(|i| i.time) % 1.0 < 0.5;
+        if state == State::Running {
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
+        }
+        let s = self.engine.shared();
+        if self.texture.is_none() || self.texture_of != (s.drawn, blink) {
+            let image = draw(s.term.screen(), blink);
+            self.texture_of = (s.drawn, blink);
+            match &mut self.texture {
+                Some(x) => x.set(image, egui::TextureOptions::LINEAR),
+                x => *x = Some(ui.ctx().load_texture("screen", image, egui::TextureOptions::LINEAR)),
+            }
+        }
+        drop(s);
+        if let Some(x) = &self.texture {
+            let at = egui::Rect::from_center_size(area.center(), vec2(SCREEN[0] as f32, SCREEN[1] as f32) * k);
+            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+            ui.painter().image(x.id(), at, uv, Color32::WHITE);
+        }
+    }
+
+    fn files(&mut self, ui: &mut egui::Ui, busy: Option<&str>) {
+        if self.browser.path.is_empty() {
+            return;
+        }
+        let locked = busy == Some(&self.browser.path);
+        let mut go = None;
+        ui.horizontal(|ui| {
+            if ui.link("/").clicked() {
+                go = Some(0);
+            }
+            for (i, (name, _)) in self.browser.at.iter().enumerate() {
+                if ui.link(format!("{name} /")).clicked() {
+                    go = Some(i + 1);
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.weak(format!("{} {} KB", "free", self.browser.free / 1024));
+                if ui.button("Reload").clicked() {
+                    go = Some(self.browser.at.len());
+                }
+            });
+        });
+        ui.horizontal_wrapped(|ui| {
+            let some = self.browser.chosen.iter().any(|n| self.browser.files.iter().any(|f| !f.is_dir() && f.name == *n));
+            if ui.add_enabled(some, egui::Button::new("Copy to the PC…")).clicked() {
+                self.export();
+            }
+            ui.add_enabled_ui(!locked && self.browser.error.is_none(), |ui| {
+                if ui.button("Copy from the PC…").clicked() {
+                    if let Some(p) = rfd::FileDialog::new().pick_files() {
+                        self.import(p);
+                    }
+                }
+                if ui.button("New directory…").clicked() {
+                    self.ask = Some(Ask::NewDir(String::new()));
+                }
+                if ui.add_enabled(!self.browser.chosen.is_empty(), egui::Button::new("Delete…")).clicked() {
+                    self.ask = Some(Ask::Delete(self.browser.chosen.iter().cloned().collect()));
+                }
+            });
+            ui.checkbox(&mut self.text_ends, "Convert line ends of texts");
+        });
+        if locked {
+            ui.colored_label(AMBER, "The machine uses this image: stop it to change files here.");
+        }
+        ui.separator();
+        if let Some(e) = &self.browser.error {
+            ui.label(e);
+        }
+        let mut open = None;
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            egui::Grid::new("files").num_columns(3).striped(true).spacing([28.0, 5.0]).show(ui, |ui| {
+                for h in ["Name", "Size", "Date"] {
+                    ui.weak(h);
+                }
+                ui.end_row();
+                for f in &self.browser.files {
+                    let on = self.browser.chosen.contains(&f.name);
+                    let label = if f.is_dir() { format!("{}/", f.name) } else { f.name.clone() };
+                    let r = ui.add(egui::Button::selectable(on, RichText::new(format!("{label:<30}")).monospace()).min_size(vec2(260.0, 0.0)));
+                    if r.double_clicked() && f.is_dir() {
+                        open = Some((f.name.clone(), f.fd));
+                    } else if r.clicked() {
+                        let many = ui.input(|i| i.modifiers.command);
+                        if !many {
+                            self.browser.chosen.clear();
+                        }
+                        if !(many && self.browser.chosen.remove(&f.name)) {
+                            self.browser.chosen.insert(f.name.clone());
+                        }
+                    }
+                    ui.label(if f.is_dir() { String::new() } else { f.size.to_string() });
+                    ui.weak(f.date_text());
+                    ui.end_row();
+                }
+            });
+        });
+        if let Some(d) = open {
+            self.browser.at.push(d);
+            self.browser.chosen.clear();
+            self.browser.load();
+        } else if let Some(n) = go {
+            self.browser.at.truncate(n);
+            self.browser.load();
+        }
+    }
+
+    fn dropped(&mut self, ctx: &egui::Context, busy: Option<&str>) {
+        let paths: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        if paths.is_empty() || self.ask.is_some() {
+            return;
+        }
+        let image = |p: &PathBuf| p.extension().is_some_and(|e| ["img", "dsk", "os9"].iter().any(|x| e.eq_ignore_ascii_case(x)));
+        if paths.iter().all(image) {
+            self.add(paths);
+        } else if self.tab == Tab::Files && !self.browser.path.is_empty() && self.browser.error.is_none() {
+            if busy == Some(&self.browser.path) {
+                self.say(Err("The machine uses this image: stop it first.".into()));
+            } else {
+                self.import(paths);
+            }
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let (state, busy, error) = {
+            let mut s = self.engine.shared();
+            (s.state, s.path.clone(), s.error.take())
+        };
+        if let Some(e) = error {
+            self.say(Err(e));
+        }
+        let busy = busy.as_deref();
+        self.dropped(&ctx, busy);
+        egui::Panel::left("library").default_size(270.0).show(ui, |ui| self.library(ui, state, busy));
+        egui::Panel::top("controls").show(ui, |ui| self.controls(ui, state));
+        if let Some((good, m)) = self.message.clone() {
+            egui::Panel::bottom("message").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.button("×").clicked() {
+                        self.message = None;
+                    }
+                    let c = if good { ui.visuals().text_color() } else { Color32::from_rgb(0xff, 0x80, 0x70) };
+                    ui.add(egui::Label::new(RichText::new(m).color(c)).wrap());
+                });
+            });
+        }
+        egui::CentralPanel::default().show(ui, |ui| match self.tab {
+            Tab::Screen => self.screen(ui, state),
+            Tab::Files => self.files(ui, busy),
+        });
+        self.question(&ctx);
+
+        if let Some((_, s)) = self.typed.take_if(|t| Instant::now() >= t.0) {
+            self.engine.send(Cmd::Type(s.replace("\\r", "\r").into_bytes()));
+        }
+        if let Some((_, path)) = self.shot.take_if(|s| Instant::now() >= s.0) {
+            let done = ctx.clone();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |i| {
+                let mut d = format!("P6 {} {} 255\n", i.resolution()[0], i.resolution()[1]).into_bytes();
+                d.extend(i.pixels().iter().flat_map(|p| [p.r(), p.g(), p.b()]));
+                let _ = std::fs::write(path, d);
+                done.send_viewport_cmd(egui::ViewportCommand::Close);
+            })));
+        }
+        if self.shot.is_some() || self.typed.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        let flag = |b: bool| if b { "1" } else { "0" };
+        let images: Vec<String> = self.items.iter().map(|i| format!("{}|{}", flag(i.keep), i.path)).collect();
+        storage.set_string("images", images.join("\n"));
+        storage.set_string("slow", flag(self.slow).into());
+        storage.set_string("clock", flag(self.set_clock).into());
+    }
+}
+
+/// tn20k-gui [IMAGE] and, mainly for tests, the options below.
+fn options() -> Result<Options, String> {
+    let mut o = Options { image: None, start: false, discard: false, files: false, port: None, ice_port: 6820, typed: None, screenshot: None, after: 10.0 };
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        let mut value = || args.next().ok_or(format!("{a} needs a value"));
+        match a.as_str() {
+            "--start" => o.start = true,
+            "--discard" => o.discard = true,
+            "--files" => o.files = true,
+            "--port" => o.port = Some(value()?),
+            "--ice-port" => o.ice_port = value()?.parse().map_err(|_| "--ice-port: a TCP port")?,
+            "--type" => o.typed = Some(value()?),
+            "--screenshot" => o.screenshot = Some(value()?.into()), // PPM, then ends
+            "--after" => o.after = value()?.parse().map_err(|_| "--after: seconds")?,
+            _ if a.starts_with("--") => return Err(format!("unknown argument {a}")),
+            _ => o.image = Some(a),
+        }
+    }
+    Ok(o)
+}
+
+fn main() -> eframe::Result {
+    let o = options().unwrap_or_else(|e| {
+        eprintln!("tn20k-gui: {e}");
+        std::process::exit(2);
+    });
+    let native = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([1090.0, 640.0]).with_min_inner_size([760.0, 440.0]),
+        persist_window: o.screenshot.is_none(),
+        ..Default::default()
+    };
+    eframe::run_native("Tang Nano 20K - 6809", native, Box::new(|cc| Ok(Box::new(App::new(cc, o)))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::{kittest::Queryable, Harness};
+    use std::io::{Read, Write};
+    use std::sync::mpsc::{channel, Receiver};
+    use tn20k::proto::{self, *};
+    use tn20k::rbf::blank;
+
+    /// Answers like the board does, and hands on what is typed.
+    fn fake_board() -> (String, Receiver<u8>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let name = format!("tcp:{}", l.local_addr().unwrap());
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                let (mut p, mut buf) = (Parser::default(), [0; 1024]);
+                while let Ok(n @ 1..) = s.read(&mut buf) {
+                    for i in p.feed(&buf[..n]) {
+                        let _ = match i {
+                            proto::Item::Text(t) => t.iter().try_for_each(|b| tx.send(*b)).map_err(|_| std::io::ErrorKind::Other.into()),
+                            proto::Item::Frame(C_HELLO, _) => s.write_all(&checked_frame(B_HELLO, &[1, 0, 1, 25])),
+                            proto::Item::Frame(C_BAUD, d) => s.write_all(&checked_frame(B_BAUD, &d[..2])),
+                            _ => Ok(()),
+                        };
+                    }
+                }
+            }
+        });
+        (name, rx)
+    }
+
+    fn window(image: &Path, port: Option<String>, files: bool) -> Harness<'static, App> {
+        let o = Options { image: Some(image.to_str().unwrap().into()), start: !files, discard: false, files, port, ice_port: 0, typed: None, screenshot: None, after: 0.0 };
+        Harness::builder().with_size([1100.0, 640.0]).build_eframe(|cc| App::new(cc, o))
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("tn20k-gui-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn names(p: &Path) -> Vec<String> {
+        let v = Volume::open(p.to_str().unwrap()).unwrap();
+        v.list(v.root()).unwrap().into_iter().map(|e| e.name).collect()
+    }
+
+    fn click(h: &mut Harness<App>, label: &str) {
+        h.get_by_label(label).click();
+        h.run_steps(3);
+    }
+
+    #[test]
+    fn files_go_in_and_out_of_an_image() {
+        let d = temp("files");
+        let image = d.join("a.dsk");
+        std::fs::write(&image, blank(2880)).unwrap();
+        let mut h = window(&image, None, true);
+        h.run_steps(3);
+
+        click(&mut h, "New directory…");
+        h.event(egui::Event::Text("SRC".into()));
+        h.run_steps(3);
+        click(&mut h, "Create");
+        assert_eq!(names(&image), ["SRC"]);
+
+        let f = d.join("my text.b09");
+        std::fs::write(&f, "one\r\ntwo\n").unwrap();
+        h.state_mut().import(vec![f.clone()]);
+        h.run_steps(3);
+        assert_eq!(names(&image), ["SRC", "my_text.b09"]);
+        let v = Volume::open(image.to_str().unwrap()).unwrap();
+        assert_eq!(v.read(v.find(v.root(), "my_text.b09").unwrap().unwrap().fd).unwrap(), b"one\rtwo\r");
+
+        // a name that is taken: only after a yes
+        std::fs::write(&f, "new").unwrap();
+        for (answer, size) in [("Cancel", 8), ("Replace", 3)] {
+            h.state_mut().import(vec![f.clone()]);
+            h.run_steps(3);
+            click(&mut h, answer);
+            let v = Volume::open(image.to_str().unwrap()).unwrap();
+            assert_eq!(v.find(v.root(), "my_text.b09").unwrap().unwrap().size, size);
+        }
+
+        let row = format!("{:<30}", "my_text.b09");
+        click(&mut h, &row);
+        click(&mut h, "Delete…");
+        click(&mut h, "Cancel");
+        assert_eq!(names(&image).len(), 2);
+        click(&mut h, "Delete…");
+        click(&mut h, "Delete");
+        assert_eq!(names(&image), ["SRC"]);
+        assert!(h.state().stale.contains(image.to_str().unwrap()));
+        drop(h);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn keys_reach_the_board_and_its_image_is_locked() {
+        let d = temp("keys");
+        let image = d.join("a.dsk");
+        std::fs::write(&image, blank(2880)).unwrap();
+        let (port, typed) = fake_board();
+        let mut h = window(&image, Some(port), false);
+        for _ in 0..200 {
+            h.run_steps(1);
+            if h.state().engine.shared().state == State::Running {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(h.state().engine.shared().state == State::Running);
+        h.run_steps(3);
+        let key = |key, ctrl| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: if ctrl { egui::Modifiers::CTRL } else { egui::Modifiers::NONE },
+        };
+        let events = [
+            egui::Event::Text("dir".into()),
+            key(Key::Enter, false),
+            key(Key::Tab, false),
+            key(Key::Escape, false),
+            key(Key::ArrowUp, false),
+            key(Key::S, true),
+            key(Key::Q, true),
+            key(Key::E, true),
+            egui::Event::Copy,
+            key(Key::Backspace, false),
+        ];
+        for e in events {
+            h.event(e);
+            h.run_steps(2);
+        }
+        let want = b"dir\r\t\x1b\x1b[A\x13\x11\x05\x03\x08";
+        let got: Vec<u8> = want.iter().map_while(|_| typed.recv_timeout(Duration::from_secs(2)).ok()).collect();
+        assert_eq!(got, want);
+
+        click(&mut h, "Files");
+        assert!(h.query_by_label_contains("stop it to change files").is_some());
+        click(&mut h, "New directory…");
+        assert!(h.state().ask.is_none(), "a change was offered while the machine runs");
+        click(&mut h, "Stop");
+        for _ in 0..100 {
+            h.run_steps(1);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(h.query_by_label_contains("stop it to change files").is_none());
+        drop(h);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}

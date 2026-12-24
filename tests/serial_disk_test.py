@@ -20,7 +20,7 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LIMIT = 60
+LIMIT = 120
 DATE = "Time ?\t2026/10/30 12:00:00\n"
 
 

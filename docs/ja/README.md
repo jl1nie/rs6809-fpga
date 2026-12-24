@@ -101,6 +101,18 @@ cd host && cargo build --release
 
 Level 2 のディスクに入っているコマンドは少ない（`echo`、`mfree`、`del`、`basic09` など）。キットの Level 1 のイメージには `dir`、`list`、`copy`、`free` もある。
 
+### ウィンドウ版：`tn20k-gui`
+
+`tn20k` と同じことをウィンドウで行う（Windows と Linux、表示は英語。`make gui`、または `host/` で `cargo build --release --features gui`）：
+
+![tn20k-gui](../tn20k-gui.png)
+
+- **Images**：NitrOS-9 のイメージの一覧。選んで起動し、コピーも作れる。カードのイメージ（`.img`）と、OS-9 のディスクそのもの（`.dsk`、256 バイトのセクタ）の両方が使える（`tn20k --disk` でも同じ）。「Keep what the OS writes」を外すと、変更は停止時に消える。
+- **Screen**：コンソール。HDMI と同じフォントで描く。起動時の日時の質問には PC の時計で答える。
+- **Files**：イメージの中を見て、PC とファイルをやり取りし、フォルダの作成と削除ができる。テキストの改行は変換する（OS-9 は CR）。使用中のイメージは変更できないので、先に Stop で停止する。変更はファイルに直接書かれるので、コピーを使うこと。
+
+キーはそのまま NitrOS-9 に届く。Ctrl-E でプログラムが止まる（Ctrl-C もだが、BASIC09 は無視する）。端末の設定でフロー制御がオフなので、Ctrl-S と Ctrl-Q では表示は止まらない。
+
 ### デモ：BASIC09 でマンデルブロ集合
 
 NitrOS-9 の BASIC09 で、マンデルブロ集合を文字で描く。PC の端末と、HDMI のアンバーの画面の両方に出る。起動、BASIC09 の開始、プログラムの打ち込み、実行まで `tn20k` に任せられる。実機で約 36 秒：

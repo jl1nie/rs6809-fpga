@@ -114,6 +114,18 @@ It finds the board, resets it, types `NITROS9` at the CamelForth prompt (also af
 
 The Level 2 disk has only a few commands (`echo`, `mfree`, `del`, `basic09`...); the Level 1 image of the kit also has `dir`, `list`, `copy` and `free`.
 
+### The window: `tn20k-gui`
+
+The same as `tn20k` with a window (Windows and Linux; `make gui`, or `cargo build --release --features gui` in `host/`):
+
+![tn20k-gui](docs/tn20k-gui.png)
+
+- **Images**: a list of your NitrOS-9 images; boot any of them, make copies. Both card images (`.img`) and bare OS-9 disks (`.dsk`, 256-byte sectors) work, also with `tn20k --disk`. Without "Keep what the OS writes" changes are lost at the end.
+- **Screen**: the console, drawn with the font of the HDMI output. The question for the time at boot is answered from the PC's clock.
+- **Files**: look into the image, copy files to and from the PC, make directories, delete. Line ends of texts are converted (OS-9 uses CR). The image the machine is using is locked; stop first. The changes go straight into the file: work on a copy.
+
+Keys go to NitrOS-9 as they are: Ctrl-E stops a program (Ctrl-C too, but BASIC09 ignores it). Ctrl-S and Ctrl-Q do not hold the output, as the console's descriptor has flow control off.
+
 ### Demo: a Mandelbrot set in BASIC09
 
 BASIC09 on NitrOS-9 draws a Mandelbrot set in characters, on the PC's terminal and in amber on HDMI. `tn20k` can do all of it: boot, start BASIC09, type the program in and run it. About 36 seconds on the board:

@@ -234,6 +234,10 @@ impl Board {
         Ok(None)
     }
 
+    pub fn reset(&mut self) -> io::Result<bool> {
+        Ok(self.ask(C_HELLO, &[3], B_HELLO, 600)?.is_some())
+    }
+
     /// Back to the power-on speed, for other terminal programs.
     pub fn leave(&mut self) -> io::Result<()> {
         if self.base_div != 0 {

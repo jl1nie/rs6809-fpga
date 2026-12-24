@@ -17,7 +17,7 @@ SD6809L2 ?= ../rs6809/artifacts/level2/multicomp09-level2.img
 SD68K ?= sim/build/sd68k.img
 RS6809 ?= ../rs6809/target/release/rs6809
 
-.PHONY: rom6809 rom68k sim testterm host testdisk test6809 test6809l2 test68k-tty2 check6809 check68k clean
+.PHONY: rom6809 rom68k sim testterm host testdisk test6809 test6809l2 test68k-tty2 check6809 check68k clean gui testhost
 
 rom6809:
 	python3 tools/bin2hex.py $(ROM) m6809/rom6809.hex 8192
@@ -31,6 +31,13 @@ sim: rom68k
 
 host:
 	cd host && cargo build --release
+
+# the same with a window: disk images, console, files
+gui:
+	cd host && cargo build --release --features gui
+
+testhost:
+	cd host && cargo test --features gui
 
 testdisk: host
 	for t in boot noise write ice; do python3 tests/serial_disk_test.py $$t sim/build/sim_mc09 host/target/release/tn20k $(SD6809) || exit 1; done
