@@ -20,16 +20,16 @@ Verified in simulation (Verilator, with models of the SDRAM and of an SD card in
 - 68000: boot ROM → FUZIX 0.5 kernel built for 8 MiB (`8192KiB total RAM, 8094KiB available to processes`) → `login: root`, shell; CP/M-68K 1.3 from slot 1 → `A>`, `DIR`.
 - 68000: FUZIX's second terminal on DUART channel B (`/dev/tty2`): `login: root` there, and `ps` shows the shell on `tty2` (`make test68k-tty2`).
 - 6809: the HDMI picture: the text read off the simulated 720x480 frames shows the boot, BASIC09 and `mfree`; the terminal gives the same screens as pyte on random ANSI streams, with the picture decoded from the TMDS symbols (`make testterm`).
-- 6809: NitrOS-9 Level 1 from a disk on the PC, without an SD card: boot, writing a file, damaged frames, the PC program killed and restarted, ICE commands at the same time (`make testdisk`).
+- 6809: NitrOS-9 Level 1 from a disk on the PC, without an SD card: boot, writing a file, damaged frames, the PC program killed and restarted, ICE commands at the same time; and `serial_disk.v` alone with random reads and writes on a bad line (`make testdisk`).
 - ICE: rs6809 `--fpga tcp:...` against the simulation: console, stop, step, breakpoint in hardware, NitrOS-9 process table (6809) — see `tests/ice_test.py`.
 
-Gowin EDA 1.9.11.03 Education, 6809 machine: 8,664 logic (42%), 2,394 registers (16%), 13 of 46 block RAMs, 34.4 MHz for the 32.4 MHz clock and 132 MHz for the 27 MHz pixel clock, no timing violations. cpu09p's registers change at most every second clock; `m6809/tn20k_6809.sdc` says so.
+Gowin EDA 1.9.11.03 Education, 6809 machine: 9,225 logic (45%), 2,514 registers (16%), 20 of 46 block RAMs, 32.9 MHz for the 32.4 MHz clock and 108 MHz for the 27 MHz pixel clock, no timing violations. cpu09p's registers change at most every second clock; `m6809/tn20k_6809.sdc` says so.
 
 Earlier, open-source place and route without the HDMI console and the serial disk for the GW2AR-18C (`make check6809`; Yosys and nextpnr-himbaechel): 8,151 LUT4 (39%), 1,976 flip-flops (12%), 7 of 46 block RAMs, maximum 39.6 MHz for the 32.4 MHz clock. The 68000 machine needs sv2v for that check (Yosys cannot read fx68k); MiSTeryNano runs fx68k on this FPGA at 32 MHz with a whole Atari ST around it.
 
 On a Tang Nano 20K (December 24, 2026; the 6809 bitstream loaded into SRAM, no SD card, disk on a Windows PC):
 
-- NitrOS-9 Level 2 boots over the USB serial port; `mfree` shows 952k. From starting `tn20k` to that output: 4.2 s at 921600 baud, 10.6 s at 115200.
+- NitrOS-9 Level 2 boots over the USB serial port; `mfree` shows 952k. From starting `tn20k` to that output: 3.0 s at 921600 baud, 5.7 s at 115200. With read-ahead (four sectors per request, the last 32 kept on the board) `dir` takes 0.24 s instead of 0.49 and `cc1 hello.c` 16 s instead of 27: the board's USB chip hands data to the PC only about every 16 ms, so every request counts.
 - NitrOS-9 Level 1: a file written with `echo` and a copy of `basic09` (23 KB) are intact after a reset, the copy byte for byte.
 - The console appears in amber on HDMI.
 
@@ -110,7 +110,7 @@ cd host && cargo build --release
 ./target/release/tn20k --disk ../../rs6809/artifacts/level2-tools/multicomp09-level2-tools.img
 ```
 
-It finds the board, resets it, types `NITROS9` at the CamelForth prompt (also after S2) and serves the image in place of the SD card, 921600 baud by default. The guest sees the same SD controller, so ROM, drivers and images are unchanged. Writes go to the image (`--discard`: they do not). Damaged or lost transfers are repeated; if the program stops, the machine waits at its next disk access until it runs again (`--no-reset`). S1 returns to the SD card and 115200 baud. The ICE connects to the program: `rs6809 --fpga tcp:127.0.0.1:6820 --ice`. The protocol is described in `common/serial_disk.v`.
+It finds the board, resets it, types `NITROS9` at the CamelForth prompt (also after S2) and serves the image in place of the SD card, 921600 baud by default. The guest sees the same SD controller, so ROM, drivers and images are unchanged. Writes go to the image (`--discard`: they do not). Damaged or lost transfers are repeated; if the program stops, the machine waits at its next disk access until it runs again (`--no-reset`). S1 returns to the SD card and 115200 baud. The ICE connects to the program: `rs6809 --fpga tcp:127.0.0.1:6820 --ice`. The protocol is described in `common/serial_disk.v`; this `tn20k` also serves a board with an older bitstream, but an older `tn20k` does not know the new one.
 
 Use the Level 2 disk made in rs6809 with `python3 scripts/build-level2-disk.py --tools`: BASIC09, Microware C, the line editor `edit`, and `dir`, `list`, `copy`, `makdir`, `free` and others; `basic09`, `cc1`, `edit` and most of these were tried on the board. It asks for the time at boot, which `tn20k` answers from the PC's clock (`--no-clock`: it does not). Without `--tools` the disk has only a few commands. A short session with `edit` (a space before a line adds it):
 

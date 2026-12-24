@@ -40,6 +40,8 @@ testhost:
 	cd host && cargo test --features gui
 
 testdisk: host
+	$(MAKE) -C sim sdisk
+	for s in 1 2 3; do sim/build/sim_sdisk $$s || exit 1; done
 	for t in boot noise write ice; do python3 tests/serial_disk_test.py $$t sim/build/sim_mc09 host/target/release/tn20k $(SD6809) || exit 1; done
 
 testterm:

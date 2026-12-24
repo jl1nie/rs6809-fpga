@@ -396,7 +396,7 @@ wire [7:0] rsp_waddr, rsp_wdata, rsp_code, rsp_len;
 localparam [15:0] LINK_DIV = UART_DIV;
 dbg_link link (
     .clk(clk), .div(LINK_DIV), .x_we(), .x_wdata(), .x_valid(), .x_req(1'b0), .x_code(8'd0), .x_len(8'd0),
-    .x_next(), .x_rdata(8'd0), .x_done(), .tx_idle(), .rst_n(por_n), .uart_rx(uart_rx), .uart_tx(uart_tx),
+    .x_next(), .x_rdata(8'd0), .x_done(), .tx_idle(), .hold(1'b0), .rst_n(por_n), .uart_rx(uart_rx), .uart_tx(uart_tx),
     .con_rx_valid(a_rx_valid), .con_rx_data(a_rx_data),
     .con_tx_empty(a_tx_empty), .con_tx_data(a_tx_data), .con_tx_rd(a_tx_rd),
     .cmd_valid(cmd_valid), .cmd_code(cmd_code), .cmd_len(cmd_len),

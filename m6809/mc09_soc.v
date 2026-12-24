@@ -273,6 +273,7 @@ wire [31:0] h_lba;
 wire [8:0]  h_baddr;
 wire [7:0]  h_bwdata, h_brdata, x_wdata, x_code, x_len, x_rdata;
 wire        x_we, x_valid, x_req, x_next, x_done, tx_idle;
+wire        link_hold;
 wire [15:0] link_div;
 serial_disk #(.DIV(UART_DIV), .RETRY(RETRY)) hdisk (
     .clk(clk), .por_n(por_n), .rst_n(sys_rst_n), .off(sdcard_btn),
@@ -281,7 +282,7 @@ serial_disk #(.DIV(UART_DIV), .RETRY(RETRY)) hdisk (
     .baddr(h_baddr), .bwe(h_bwe), .bwdata(h_bwdata), .brdata(h_brdata),
     .x_we(x_we), .x_wdata(x_wdata), .x_valid(x_valid), .code(cmd_code), .len(cmd_len),
     .x_req(x_req), .x_code(x_code), .x_len(x_len), .x_next(x_next), .x_rdata(x_rdata), .x_done(x_done),
-    .tx_idle(tx_idle)
+    .tx_idle(tx_idle), .hold(link_hold)
 );
 
 wire [2:0] sd_state;
@@ -320,7 +321,7 @@ dbg_link link (
     .rsp_we(rsp_we), .rsp_waddr(rsp_waddr), .rsp_wdata(rsp_wdata),
     .rsp_send(rsp_send), .rsp_code(rsp_code), .rsp_len(rsp_len), .rsp_busy(rsp_busy),
     .x_we(x_we), .x_wdata(x_wdata), .x_valid(x_valid), .x_req(x_req), .x_code(x_code), .x_len(x_len),
-    .x_next(x_next), .x_rdata(x_rdata), .x_done(x_done), .tx_idle(tx_idle)
+    .x_next(x_next), .x_rdata(x_rdata), .x_done(x_done), .tx_idle(tx_idle), .hold(link_hold)
 );
 
 // device state for the ICE (space 2): maps 0-15, mapper, flags, timer,

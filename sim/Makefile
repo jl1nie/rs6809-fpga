@@ -1,6 +1,7 @@
 # Verilator simulation of both machines.
 #   make mc09        the 6809 machine (needs build/rom6809.hex: make rom6809)
 #   make t68k        the 68000 machine
+#   make sdisk       the disk on the PC (serial_disk.v) against a model of the PC
 #   make term        the 80x25 terminal of the HDMI console
 VERILATOR ?= verilator
 BUILD := build
@@ -29,6 +30,12 @@ term:
 	cp ../common/font8x16.hex $(BUILD)/
 	$(VERILATOR) --cc --exe --build -j 8 $(VFLAGS) -Mdir $(BUILD)/term --top-module tb_term \
 	  tb_term.v ../common/term80x25.v ../common/tmds_encoder.v $(CURDIR)/tb_term.cpp -CFLAGS -I$(CURDIR) -o ../sim_term
+
+# the disk on the PC, alone: random reads and writes on a bad line
+sdisk:
+	mkdir -p $(BUILD)
+	$(VERILATOR) --cc --exe --build -j 8 $(VFLAGS) -GRETRY=30000 -Mdir $(BUILD)/sdisk --top-module serial_disk \
+	  ../common/serial_disk.v $(CURDIR)/tb_sdisk.cpp -o ../sim_sdisk
 
 clean:
 	rm -rf $(BUILD)

@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 pub const BASE_BAUD: u32 = 115_200;
 const CHUNK: usize = 128;
-const PROTOCOL: u8 = 1;
+/// The newest; 1 asks for one sector at a time.
+const PROTOCOL: u8 = 2;
 /// How long a read waits for bytes, and so how long a key may wait.
 const POLL: Duration = Duration::from_millis(5);
 
@@ -137,13 +138,19 @@ impl Board {
     fn disk(&mut self, code: u8, d: &[u8]) -> io::Result<()> {
         match (code, &mut self.image) {
             (B_HELLO | B_BAUD, _) => self.reply = Some((code, d.to_vec())),
-            (B_READ, Some(image)) if d.len() == 5 => {
-                let sector = image.read(u32::from_be_bytes([d[1], d[2], d[3], d[4]]))?;
-                let mut out = Vec::with_capacity(SECTOR + 32);
-                for (i, part) in sector.chunks(CHUNK).enumerate() {
-                    let mut data = vec![d[0], i as u8];
-                    data.extend_from_slice(part);
-                    out.extend(checked_frame(C_DATA, &data));
+            (B_READ, Some(image)) if d.len() == 5 || d.len() == 6 => {
+                let lba = u32::from_be_bytes([d[1], d[2], d[3], d[4]]);
+                let count = d.get(5).map_or(1, |n| (*n).clamp(1, 4));
+                let mut out = Vec::with_capacity(usize::from(count) * (SECTOR + 32));
+                for n in 0..count {
+                    let sector = image.read(lba.wrapping_add(n.into()))?;
+                    // OS-9's sectors are the same 256 bytes twice
+                    let twice = d.len() == 6 && sector[..SECTOR / 2] == sector[SECTOR / 2..];
+                    for (i, part) in sector.chunks(CHUNK).enumerate().take(if twice { 2 } else { 4 }) {
+                        let mut data = vec![d[0], u8::from(twice) << 7 | n << 2 | i as u8];
+                        data.extend_from_slice(part);
+                        out.extend(checked_frame(C_DATA, &data));
+                    }
                 }
                 self.port.write(&out)?;
             }
@@ -200,7 +207,7 @@ impl Board {
                 let mut now = start;
                 self.set_baud(now)?;
                 let Some(hello) = self.ask(C_HELLO, &[1], B_HELLO, 600)? else { continue };
-                if hello.len() != 4 || hello[0] != PROTOCOL {
+                if hello.len() != 4 || !(1..=PROTOCOL).contains(&hello[0]) {
                     return Err(io::Error::other(format!("the board's disk protocol is {:?}, this program's {PROTOCOL}", hello.first())));
                 }
                 self.base_div = u16::from_be_bytes([hello[2], hello[3]]);

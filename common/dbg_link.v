@@ -59,6 +59,7 @@ module dbg_link (
     output           x_next,         // the byte x_rdata was taken: the next one, please
     input      [7:0] x_rdata,
     output reg       x_done,
+    input            hold,           // start nothing else: see serial_disk.v
     output           tx_idle
 );
 localparam DLE = 8'h10;
@@ -138,11 +139,11 @@ always @(posedge clk or negedge rst_n) begin
         end
         case (ts)
         T_IDLE: if (!tx_busy) begin
-            if (pending) begin
+            if (pending && !hold) begin
                 tx_data <= DLE; tx_start <= 1'b1; ts <= T_WAIT; tnext <= T_CODE; ext <= 1'b0;
             end else if (x_req && !x_done) begin
                 tx_data <= DLE; tx_start <= 1'b1; ts <= T_WAIT; tnext <= T_CODE; ext <= 1'b1;
-            end else if (!con_tx_empty) begin
+            end else if (!con_tx_empty && !hold) begin
                 tx_data <= con_tx_data; tx_start <= 1'b1; con_tx_rd <= 1'b1;
                 ts <= T_WAIT; tnext <= (con_tx_data == DLE) ? T_DLE2 : T_IDLE;
             end
