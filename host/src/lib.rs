@@ -5,3 +5,4 @@ pub mod image;
 pub mod link;
 pub mod proto;
 pub mod rbf;
+pub mod flash;

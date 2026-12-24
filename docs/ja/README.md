@@ -23,7 +23,7 @@ rs6809 の機械モデル（`src/machine.rs`、`src/m68k/tiny68k.rs`）が仕様
 - 6809：SD カードなしで、PC 上のディスクから NitrOS-9 Level 1。起動、ファイルの書き込み、壊れたフレーム、PC 側プログラムの強制終了と再開、同時の ICE コマンド。`serial_disk.v` 単体での、壊れる回線を通した無作為な読み書き（`make testdisk`）。
 - ICE：rs6809 の `--fpga tcp:...` をシミュレーションにつなぎ、コンソール、停止、ステップ、ハードウェアのブレークポイント、NitrOS-9 のプロセス表（`tests/ice_test.py`）。
 
-Gowin EDA 1.9.11.03 Education での 6809 の機械：ロジック 9,225（45%）、レジスタ 2,514（16%）、BSRAM 46 個中 20 個。32.4MHz のクロックに対し 32.9MHz、27MHz のピクセルクロックに対し 108MHz で、タイミング違反なし。cpu09p のレジスタは多くても 2 クロックに 1 回しか変わらず、`m6809/tn20k_6809.sdc` にそう書いてある。
+Gowin EDA 1.9.11.03 Education での 6809 の機械：ロジック 9,080（44%）、レジスタ 2,550（17%）、BSRAM 46 個中 20 個。32.4MHz のクロックに対し 36.8MHz、27MHz のピクセルクロックに対し 117MHz。違反として 4 か所（0.6ns）が報告されるが、起動時に 1 回だけ起きる HDMI シリアライザのリセット解除の経路である。cpu09p のレジスタは多くても 2 クロックに 1 回しか変わらず、`m6809/tn20k_6809.sdc` にそう書いてある。
 
 HDMI コンソールとシリアルのディスクを入れる前に、6809 の機械を GW2AR-18C にオープンソースのツールで配置配線した結果（`make check6809`。Yosys と nextpnr-himbaechel）：LUT4 8,151（39%）、FF 1,976（12%）、BSRAM 46 個中 7 個、32.4MHz のクロックに対し最大 39.6MHz。68000 の機械のこの確認には sv2v が要る（Yosys は fx68k を読めない）。MiSTeryNano はこの FPGA で Atari ST 一式と一緒に fx68k を 32MHz で動かしている。
 
@@ -33,14 +33,30 @@ Tang Nano 20K の実機（2026 年 12 月 24 日。6809 のビットストリー
 - NitrOS-9 Level 1 で、`echo` で書いたファイルと `basic09`（23KB）の複製がリセット後も正しく残る（複製は全バイト一致）。
 - HDMI にコンソールがアンバーで出る。
 
-実機で未確認：SD カード、ICE、フラッシュからの起動、68000 の機械。
+- Windows の `tn20k --write-flash`：ビットストリームのフラッシュへの書き込みと読み戻しでの照合が 37 秒。そのあと FPGA がフラッシュから起動し、NitrOS-9 Level 2 が動いた。
+
+実機で未確認：SD カード、ICE、保存したフラッシュの書き戻し、68000 の機械。
+
+## ビルドせずに使う（Windows）
+
+[リリース](https://github.com/jl1nie/rs6809-fpga/releases)に、6809 の機械のビットストリームと PC 側のプログラムがある。Gowin EDA もほかのツールも要らない：
+
+1. ボードを USB でつなぐ。ネットにつながっていれば、FTDI のドライバは Windows が自動で入れる。ボードが見つからないときは [FTDI](https://ftdichip.com/drivers/) から入れる。
+2. `tn20k-gui` の「Board flash…」で、ボードのフラッシュの今の内容を保存し、ビットストリームを書き込む。以後、ボードは電源を入れると 6809 の機械として起動する。保存したファイルをビットストリームとして選べば、元の内容に戻せる。
+3. ディスクイメージを追加して「Boot」を押す。
+
+コマンドなら `tn20k --save-flash before.bin`、続けて `tn20k --write-flash rs6809fpga_6809.fs`。macOS（Apple Silicon）と Linux 用のプログラムもリリースにある（ビットストリームは別ファイル）。フラッシュへの書き込みには [openFPGALoader](https://github.com/trabucayre/openFPGALoader) を使う。この 2 つはボードでは未確認。
+
+### ディスクイメージ
+
+NitrOS-9 にはライセンスの明記がないので、リリースには入れていない。BASIC09 入りの Level 1 のディスクは [NitrOS-9 のキット](https://raw.githubusercontent.com/kyo-ta04/nitros9-basic09-starter-kit/bf60370cfa180636cde3ee305d089d94872de82a/nitros9-runtime/NOS9_mc09_basic09.dsk)にある。Level 2 のディスクは rs6809 で `python3 scripts/build-level2-disk.py --tools` を実行して作る。
 
 ## ビルド
 
 必要なもの：Gowin EDA（Education 版で可、`gw_sh`）、Python 3、68000 の ROM 用に m68k の binutils（`apt install binutils-m68k-linux-gnu`）。シミュレーションには Verilator 5、GHDL 4、C++ コンパイラ。
 
 ```sh
-# 6809：ブート ROM はキットの 6809M.bin（再配布しない。rs6809 の setup.sh が取得する）
+# 6809：ブート ROM はキットの 6809M.bin、中身は CamelForth（rs6809 の setup.sh が取得する）
 make rom6809 ROM=../rs6809/artifacts/nitros9/6809M.bin
 gw_sh m6809/build.tcl          # impl/pnr/rs6809fpga_6809.fs
 

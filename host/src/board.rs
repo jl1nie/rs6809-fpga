@@ -90,6 +90,10 @@ pub struct Board {
     /// Clocks per bit at the power-on speed, as the board says.
     base_div: u16,
     /// Console output and, for the ICE, the line without the disk's frames.
+    /// The board takes keys in frames: the USB chip may put a false
+    /// character before what it sends, which is not to become a key.
+    framed: bool,
+    ice_in: Parser,
     pub console: Vec<u8>,
     pub ice: Vec<u8>,
 }
@@ -103,6 +107,8 @@ impl Board {
             incoming: None,
             reply: None,
             base_div: 0,
+            framed: false,
+            ice_in: Parser::default(),
             console: Vec::new(),
             ice: Vec::new(),
         }
@@ -113,7 +119,22 @@ impl Board {
     }
 
     pub fn type_text(&mut self, text: &[u8]) -> io::Result<()> {
-        self.raw(&quoted(text))
+        if !self.framed {
+            return self.raw(&quoted(text));
+        }
+        let keys: Vec<u8> = text.iter().flat_map(|k| checked_frame(C_KEY, &[*k])).collect();
+        self.raw(&keys)
+    }
+
+    /// What an ICE sends: commands, and keys for the console.
+    pub fn from_ice(&mut self, line: &[u8]) -> io::Result<()> {
+        for item in self.ice_in.feed(line) {
+            match item {
+                Item::Text(t) => self.type_text(&t)?,
+                Item::Frame(code, data) => self.raw(&frame(code, &data))?,
+            }
+        }
+        Ok(())
     }
 
     /// Take what has come, waiting a moment if there is nothing.
@@ -206,11 +227,12 @@ impl Board {
             for start in [BASE_BAUD, baud] {
                 let mut now = start;
                 self.set_baud(now)?;
-                let Some(hello) = self.ask(C_HELLO, &[1], B_HELLO, 600)? else { continue };
+                let Some(hello) = self.ask(C_HELLO, &[5], B_HELLO, 600)? else { continue };
                 if hello.len() != 4 || !(1..=PROTOCOL).contains(&hello[0]) {
                     return Err(io::Error::other(format!("the board's disk protocol is {:?}, this program's {PROTOCOL}", hello.first())));
                 }
                 self.base_div = u16::from_be_bytes([hello[2], hello[3]]);
+                self.framed = hello[1] & 2 != 0;
                 if now != baud {
                     let div = (f64::from(self.base_div) * f64::from(BASE_BAUD) / f64::from(baud)).round().max(8.0) as u16;
                     if self.ask(C_BAUD, &div.to_be_bytes(), B_BAUD, 600)?.is_some() {
@@ -218,7 +240,7 @@ impl Board {
                         std::thread::sleep(Duration::from_millis(20));
                         // the board goes back by itself when this does not get through
                         for _ in 0..3 {
-                            if self.ask(C_HELLO, &[1], B_HELLO, 120)?.is_some() {
+                            if self.ask(C_HELLO, &[5], B_HELLO, 120)?.is_some() {
                                 now = baud;
                                 break;
                             }
@@ -228,12 +250,19 @@ impl Board {
                             self.set_baud(now)?;
                         }
                     }
-                    if self.ask(C_HELLO, &[1], B_HELLO, 600)?.is_none() {
+                    if self.ask(C_HELLO, &[5], B_HELLO, 600)?.is_none() {
                         continue;
                     }
                 }
+                // What came while the speeds differed is noise, not text. The
+                // USB chip hands it on up to 16 ms later.
+                let end = Instant::now() + Duration::from_millis(40);
+                while Instant::now() < end {
+                    self.pump()?;
+                }
+                self.console.clear();
                 if reset {
-                    self.ask(C_HELLO, &[3], B_HELLO, 600)?;
+                    self.ask(C_HELLO, &[7], B_HELLO, 600)?;
                 }
                 return Ok(Some(now));
             }
@@ -242,14 +271,20 @@ impl Board {
     }
 
     pub fn reset(&mut self) -> io::Result<bool> {
-        Ok(self.ask(C_HELLO, &[3], B_HELLO, 600)?.is_some())
+        Ok(self.ask(C_HELLO, &[7], B_HELLO, 600)?.is_some())
     }
 
     /// Back to the power-on speed, for other terminal programs.
     pub fn leave(&mut self) -> io::Result<()> {
         if self.base_div != 0 {
+            // keys as they are again
+            self.ask(C_HELLO, &[1], B_HELLO, 600)?;
+            self.framed = false;
             let div = self.base_div.to_be_bytes();
-            self.ask(C_BAUD, &div, B_BAUD, 600)?;
+            if self.ask(C_BAUD, &div, B_BAUD, 600)?.is_some() {
+                // The machine may go on sending: the USB chip has to follow.
+                self.set_baud(BASE_BAUD)?;
+            }
         }
         Ok(())
     }

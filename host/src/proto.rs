@@ -8,6 +8,7 @@ pub const C_HELLO: u8 = 0x80;
 pub const C_DATA: u8 = 0x81;
 pub const C_ACK: u8 = 0x82;
 pub const C_BAUD: u8 = 0x83;
+pub const C_KEY: u8 = 0x84;
 // from the board
 pub const B_HELLO: u8 = 0x90;
 pub const B_READ: u8 = 0x91;

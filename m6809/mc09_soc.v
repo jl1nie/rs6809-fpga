@@ -273,7 +273,10 @@ wire [31:0] h_lba;
 wire [8:0]  h_baddr;
 wire [7:0]  h_bwdata, h_brdata, x_wdata, x_code, x_len, x_rdata;
 wire        x_we, x_valid, x_req, x_next, x_done, tx_idle;
-wire        link_hold;
+wire        link_hold, line_valid, key_valid, framed;
+wire [7:0]  line_data, key;
+assign con_rx_valid = key_valid || (line_valid && !framed);
+assign con_rx_data = key_valid ? key : line_data;
 wire [15:0] link_div;
 serial_disk #(.DIV(UART_DIV), .RETRY(RETRY)) hdisk (
     .clk(clk), .por_n(por_n), .rst_n(sys_rst_n), .off(sdcard_btn),
@@ -282,7 +285,8 @@ serial_disk #(.DIV(UART_DIV), .RETRY(RETRY)) hdisk (
     .baddr(h_baddr), .bwe(h_bwe), .bwdata(h_bwdata), .brdata(h_brdata),
     .x_we(x_we), .x_wdata(x_wdata), .x_valid(x_valid), .code(cmd_code), .len(cmd_len),
     .x_req(x_req), .x_code(x_code), .x_len(x_len), .x_next(x_next), .x_rdata(x_rdata), .x_done(x_done),
-    .tx_idle(tx_idle), .hold(link_hold)
+    .tx_idle(tx_idle), .hold(link_hold),
+    .framed(framed), .key_valid(key_valid), .key(key)
 );
 
 wire [2:0] sd_state;
@@ -314,7 +318,7 @@ wire [7:0] rsp_waddr, rsp_wdata, rsp_code, rsp_len;
 
 dbg_link link (
     .clk(clk), .div(link_div), .rst_n(por_n), .uart_rx(uart_rx), .uart_tx(uart_tx),
-    .con_rx_valid(con_rx_valid), .con_rx_data(con_rx_data),
+    .con_rx_valid(line_valid), .con_rx_data(line_data),
     .con_tx_empty(con_tx_empty || !term_ready), .con_tx_data(con_tx_data), .con_tx_rd(con_tx_rd),
     .cmd_valid(cmd_valid), .cmd_code(cmd_code), .cmd_len(cmd_len),
     .pay_raddr(pay_raddr), .pay_rdata(pay_rdata),
