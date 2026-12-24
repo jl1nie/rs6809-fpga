@@ -6,7 +6,7 @@ The machines of [rs6809](https://github.com/jl1nie/rs6809) on a Sipeed Tang Nano
 
 | Machine | CPU | Memory | Devices | Software |
 |---|---|---|---|---|
-| Multicomp09-compatible | cpu09p (6809), with debug ports | 8 KiB boot ROM, 1 MiB RAM in the SDRAM behind the Multicomp MMU | 6850 ACIA (console: USB serial and 80x25 amber text on HDMI), SD controller, 50 Hz timer | NitrOS-9 Level 1 and Level 2 (1 MiB) from the SD card |
+| Multicomp09-compatible | cpu09p (6809), with debug ports | 8 KiB boot ROM, 1 MiB RAM in the SDRAM behind the Multicomp MMU | 6850 ACIA (console: USB serial and 80x25 amber text on HDMI), SD controller, 50 Hz timer | NitrOS-9 Level 1 and Level 2 (1 MiB), FUZIX 0.5 (512 KiB of it); from the PC over USB or the SD card |
 | Tiny68K-compatible | fx68k (68000), 8 MHz | 8 MiB RAM in the SDRAM, boot ROM at `$FF0000` | MC68681 DUART (console, second port on GPIO), IDE registers on the SD card | FUZIX 0.5 (kernel built for 8 MiB), CP/M-68K 1.3 |
 
 rs6809's machine models are the specification (`src/machine.rs`, `src/m68k/tiny68k.rs`); the hardware follows them. The plan is in [docs/PLAN.md](docs/PLAN.md) (Japanese), the register tables in [docs/spec-6809.md](docs/spec-6809.md) and [docs/spec-68k.md](docs/spec-68k.md).
@@ -30,6 +30,7 @@ Earlier, open-source place and route without the HDMI console and the serial dis
 On a Tang Nano 20K (December 24, 2026; the 6809 bitstream loaded into SRAM, no SD card, disk on a Windows PC):
 
 - NitrOS-9 Level 2 boots over the USB serial port; `mfree` shows 952k. From starting `tn20k` to that output: 3.0 s at 921600 baud, 5.7 s at 115200. With read-ahead (four sectors per request, the last 32 kept on the board) `dir` takes 0.24 s instead of 0.49 and `cc1 hello.c` 16 s instead of 27: the board's USB chip hands data to the PC only about every 16 ms, so every request counts.
+- NitrOS-9 Level 2 with a second disk (`--disk2`, `/d1`), and FUZIX with its games as `/dev/hda2`: files written there are intact after a reset; `reboot` and the check after an unclean stop work. FUZIX's kernel as upstream has it crashed within a minute of steady disk reads, three times out of three: a timer interrupt between the write to the MMU and the note of it. With the patch it ran 9 minutes.
 - NitrOS-9 Level 1: a file written with `echo` and a copy of `basic09` (23 KB) are intact after a reset, the copy byte for byte.
 - The console appears in amber on HDMI.
 
@@ -45,6 +46,7 @@ common/   the disk on the PC (serial_disk.v), HDMI text console (term80x25.v, tm
 m6809/    cpu09p_dbg.vhd (cpu09p with debug ports), Multicomp devices, ICE engine (dbg6809.v), SoC, top, build.tcl
 m68k/     fx68k (vendored), DUART, IDE-on-SD bridge, ICE debug unit and engine, SoC, top, build.tcl, rom/ (boot ROM, ICE stub)
 sim/      Verilator testbenches, SDRAM model, SD card model, serial port on stdio or TCP
+fuzix6809/ FUZIX for the 6809 machine: the patch and the build
 tools/    make-release.sh, patch-cpu09p.py, bin2hex.py, mksd68k.py (68000 SD card image), oss-check.sh
 examples/ mandelbrot.tsv, a demo for tn20k --script
 tests/    console scripts, ice_test.py
@@ -52,15 +54,19 @@ tests/    console scripts, ice_test.py
 
 ## Without building anything (Windows)
 
+**[The manual](docs/manual.md)** goes from the first connection to FUZIX and NitrOS-9 with a second disk. In short:
+
 A [release](https://github.com/jl1nie/rs6809-fpga/releases) has the 6809 machine's bitstream and the PC programs. Neither Gowin EDA nor other tools are needed:
 
 1. Connect the board by USB. Windows installs FTDI's driver by itself when it is online; if no board is found, get it from [FTDI](https://ftdichip.com/drivers/).
 2. In `tn20k-gui`, "Board flash…" saves what is in the board's flash and writes the bitstream there. From then on the board starts as the 6809 machine. The saved file, chosen as the bitstream, puts the old contents back.
-3. Add a disk image and press "Boot".
+3. Add a disk image and press "Boot". The release has FUZIX: `fuzix6809-system.img`, and its games as a second disk.
 
 The same with the command line: `tn20k --save-flash before.bin`, then `tn20k --write-flash rs6809fpga_6809.fs`. For macOS (Apple silicon) and Linux the release has the programs without the bitstream, which is a file of its own there; they write the flash with [openFPGALoader](https://github.com/trabucayre/openFPGALoader). These two have not been tried with a board.
 
 ### Disk images
+
+FUZIX for the 6809 machine is in the release, with its source; `sh fuzix6809/build.sh OUTDIR` makes it from upstream's (in docker, about a minute). It is FUZIX's Multicomp09 port with one patch, `fuzix6809/multicomp09.patch`.
 
 NitrOS-9 carries no explicit licence, so it is not in the release. A Level 1 disk with BASIC09 is in the [NitrOS-9 kit](https://raw.githubusercontent.com/kyo-ta04/nitros9-basic09-starter-kit/bf60370cfa180636cde3ee305d089d94872de82a/nitros9-runtime/NOS9_mc09_basic09.dsk); the Level 2 disk is built in rs6809 with `python3 scripts/build-level2-disk.py --tools`.
 
@@ -145,9 +151,9 @@ The same as `tn20k` with a window (Windows and Linux; `make gui`, or `cargo buil
 
 ![tn20k-gui](docs/tn20k-gui.png)
 
-- **Images**: a list of your NitrOS-9 images; boot any of them, make copies. Both card images (`.img`) and bare OS-9 disks (`.dsk`, 256-byte sectors) work, also with `tn20k --disk`. Without "Keep what the OS writes" changes are lost at the end.
+- **Images**: a list of your NitrOS-9 and FUZIX images; boot any of them, make copies, give it a second disk (`--disk2`), make an empty one for NitrOS-9 (`--new-disk`). Both card images (`.img`) and bare OS-9 disks (`.dsk`, 256-byte sectors) work, also with `tn20k --disk`. Without "Keep what the OS writes" changes are lost at the end.
 - **Screen**: the console, drawn with the font of the HDMI output. The question for the time at boot is answered from the PC's clock.
-- **Files**: look into the image, copy files to and from the PC, make directories, delete. Line ends of texts are converted (OS-9 uses CR). The image the machine is using is locked; stop first. The changes go straight into the file: work on a copy.
+- **Files**: look into a NitrOS-9 image, copy files to and from the PC, make directories, delete. Line ends of texts are converted (OS-9 uses CR). The image the machine is using is locked; stop first. The changes go straight into the file: work on a copy.
 
 Keys go to NitrOS-9 as they are: Ctrl-E stops a program (Ctrl-C too, but BASIC09 ignores it). Ctrl-S and Ctrl-Q do not hold the output, as the console's descriptor has flow control off.
 

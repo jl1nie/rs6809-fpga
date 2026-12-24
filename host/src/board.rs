@@ -261,8 +261,9 @@ impl Board {
                     self.pump()?;
                 }
                 self.console.clear();
-                if reset {
-                    self.ask(C_HELLO, &[7], B_HELLO, 600)?;
+                // no answer: the speeds differ after all
+                if reset && self.ask(C_HELLO, &[7], B_HELLO, 600)?.is_none() {
+                    continue;
                 }
                 return Ok(Some(now));
             }

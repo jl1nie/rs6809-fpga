@@ -9,7 +9,7 @@ const DATE: [u8; 5] = [126, 12, 24, 22, 0];
 /// An empty disk on a card.
 fn card(total: usize) -> Vec<u8> {
     let mut v = vec![0; CARD_START as usize * 512];
-    blank(total).chunks(LSN).for_each(|s| v.extend([s, s].concat()));
+    blank(total, "TEST").chunks(LSN).for_each(|s| v.extend([s, s].concat()));
     v
 }
 
@@ -118,7 +118,7 @@ fn on(name: &str, image: Vec<u8>, seed: u64) {
 
 #[test]
 fn flat_disk() {
-    (1..5).for_each(|s| on(&format!("flat{s}"), blank(2880), s));
+    (1..5).for_each(|s| on(&format!("flat{s}"), blank(2880, "TEST"), s));
 }
 
 #[test]
@@ -146,4 +146,21 @@ fn names_and_text() {
     assert!(!valid_name("a/b") && !valid_name("") && !valid_name(&"a".repeat(29)));
     assert_eq!(to_os9_text(b"a\r\nb\nc\rd"), b"a\rb\rc\rd");
     assert!(!looks_like_text(&[0x87, 0xcd]));
+}
+
+#[test]
+fn what_an_image_boots() {
+    let p = std::env::temp_dir().join(format!("rbf-boot-{}", std::process::id()));
+    let word = |d: &[u8]| {
+        std::fs::write(&p, d).unwrap();
+        let w = boot_word(p.to_str().unwrap()).unwrap();
+        std::fs::remove_file(&p).unwrap();
+        w
+    };
+    assert_eq!(word(&card(2880)), None);
+    let mut d = vec![0; 0x31002 * 512];
+    d[0x30000 * 512 + 510..][..2].copy_from_slice(&[0x55, 0xaa]);
+    assert_eq!(word(&d), None, "no file system");
+    d[0x31001 * 512..][..2].copy_from_slice(&[0x31, 0xc6]);
+    assert_eq!(word(&d), Some("FUZIX"));
 }

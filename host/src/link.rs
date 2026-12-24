@@ -153,33 +153,43 @@ pub fn ports() -> Vec<String> {
     serialport::available_ports().map(|v| v.into_iter().map(|p| p.port_name).collect()).unwrap_or_default()
 }
 
-/// Answers the guest's question for the time once after each boot.
+/// The questions for the time, and the answers: NitrOS-9 has one, FUZIX two.
+const ASK: [(&[u8], &str); 3] = [(b"Time ?", "%Y/%m/%d %H:%M:%S"), (b"Enter new date:", "%Y-%m-%d"), (b"Enter new time:", "%H:%M:%S")];
+
+/// Answers the guest's questions for the time once after each boot.
 #[derive(Default)]
 pub struct Clock {
+    asked: Vec<usize>,
     armed: bool,
     seen: Vec<u8>,
 }
 
 impl Clock {
-    /// The answer, when the question has come.
-    pub fn watch(&mut self, text: &[u8]) -> Option<String> {
-        self.asked(text).then(|| chrono::Local::now().format("%Y/%m/%d %H:%M:%S").to_string())
+    /// Whether a script waits for one of the questions, and so answers itself.
+    pub fn is_for(wait: &[u8]) -> bool {
+        !wait.is_empty() && ASK.iter().any(|(q, _)| find(wait, q).is_some() || find(q, wait).is_some())
     }
 
-    fn asked(&mut self, text: &[u8]) -> bool {
+    /// The answer, when a question has come.
+    pub fn watch(&mut self, text: &[u8]) -> Option<String> {
+        self.asked(text).map(|i| chrono::Local::now().format(ASK[i].1).to_string())
+    }
+
+    fn asked(&mut self, text: &[u8]) -> Option<usize> {
         self.seen.extend_from_slice(text);
-        let find = |s: &[u8], w: &[u8]| s.windows(w.len()).position(|x| x == w);
         if let Some(i) = find(&self.seen, b"CamelForth") {
-            self.armed = true;
+            (self.armed, self.asked) = (true, Vec::new());
             self.seen.drain(..i + 10);
         }
-        let ask = find(&self.seen, b"Time ?").is_some();
-        if ask {
+        let ask = (0..ASK.len()).find(|i| find(&self.seen, ASK[*i].0).is_some());
+        if ask.is_some() {
             self.seen.clear();
         }
         let n = self.seen.len().saturating_sub(16);
         self.seen.drain(..n);
-        ask && std::mem::take(&mut self.armed)
+        let i = ask.filter(|i| self.armed && !self.asked.contains(i))?;
+        self.asked.push(i);
+        Some(i)
     }
 }
 
@@ -190,9 +200,13 @@ mod tests {
     #[test]
     fn clock_is_set_once_after_a_boot() {
         let mut c = Clock::default();
-        assert!(!c.asked(b"Time ?"));
-        assert!(!c.asked(b"6809 Camel") && !c.asked(b"Forth v1.1\r\n ... Ti"));
-        assert!(c.asked(b"me ? "));
-        assert!(!c.asked(b"Time ? "));
+        assert_eq!(c.asked(b"Time ?"), None);
+        assert_eq!((c.asked(b"6809 Camel"), c.asked(b"Forth v1.1\r\n ... Ti")), (None, None));
+        assert_eq!(c.asked(b"me ? "), Some(0));
+        assert_eq!(c.asked(b"Time ? "), None);
+        c.asked(b"CamelForth");
+        assert_eq!((c.asked(b"\r\nEnter new da"), c.asked(b"te: ")), (None, Some(1)));
+        assert_eq!((c.asked(b"x\r\nEnter new time: "), c.asked(b"Enter new time: ")), (Some(2), None));
+        assert!(Clock::is_for(b"new date:") && Clock::is_for(b"Time ?") && !Clock::is_for(b"OS9:"));
     }
 }
