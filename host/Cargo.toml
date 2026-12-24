@@ -1,0 +1,35 @@
+[package]
+name = "tn20k"
+version = "0.1.0"
+edition = "2021"
+description = "Console, disk and ICE door for rs6809-fpga over the Tang Nano 20K's USB serial port"
+license = "GPL-3.0-or-later"
+
+[[bin]]
+name = "tn20k"
+path = "src/main.rs"
+
+[[bin]]
+name = "tn20k-gui"
+path = "src/gui.rs"
+required-features = ["gui"]
+
+[features]
+gui = ["dep:eframe", "dep:rfd", "dep:vt100"]
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+crossterm = "0.28"
+eframe = { version = "0.38", optional = true, default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11"] }
+rfd = { version = "0.18", optional = true }
+serialport = { version = "4", default-features = false }
+vt100 = { version = "0.18", optional = true }
+
+[dev-dependencies]
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui_kittest = { version = "0.38", default-features = false, features = ["eframe"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

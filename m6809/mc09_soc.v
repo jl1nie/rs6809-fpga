@@ -2,7 +2,8 @@
 // cpu09p (with the ICE ports), 8 KiB boot ROM in block RAM at $E000, up to
 // 1 MiB of RAM in the SDRAM behind the Multicomp MMU, the console ACIA,
 // the SD controller and the 50 Hz timer, and the ICE (dbg6809) on the same
-// USB serial port as the console.
+// USB serial port as the console. The console's output also goes to an
+// 80x25 text screen (common/term80x25.v) for the HDMI connector.
 //
 // The CPU runs from the 32 MHz system clock with a clock enable every
 // CPU_DIV clocks; memory accesses stretch a CPU cycle with cpu09p's hold
@@ -10,18 +11,29 @@
 // GPL-3.0-or-later.
 module mc09_soc #(
     parameter ROM_HEX  = "rom6809.hex",
+    parameter FONT_HEX = "font8x16.hex",
     parameter RAM_KB   = 1024,
     parameter CPU_DIV  = 2,
     parameter UART_DIV = 278,       // 32 MHz / 115200
     parameter TICK     = 640000,    // 50 Hz
+    parameter RETRY    = 16200000,  // serial disk: half a second
     parameter SIMULATE = 0
 ) (
     input         clk,
     input         por_n,          // power-on reset (also resets the ICE)
     input         reset_btn,      // reset button (the machine only)
+    input         sdcard_btn,     // back to the SD card and the power-on baud rate
     input         uart_rx,
     output        uart_tx,
     output [5:0]  leds,
+
+    // the console screen (720x480p60), in the pixel clock domain
+    input         pclk,
+    input         prst_n,
+    output [23:0] rgb,
+    output        hsync,
+    output        vsync,
+    output        de,
 
     // SDRAM
     output        sd_clk,
@@ -52,11 +64,12 @@ module mc09_soc #(
 
 // ---------------- resets ----------------
 wire dbg_reset;
+wire pc_reset;                    // from the PC's disk program
 wire ram_ready;
 reg [3:0] rst_sync;
 always @(posedge clk or negedge por_n)
     if (!por_n) rst_sync <= 4'd0;
-    else rst_sync <= {rst_sync[2:0], !(reset_btn || dbg_reset) && ram_ready};
+    else rst_sync <= {rst_sync[2:0], !(reset_btn || dbg_reset || pc_reset) && ram_ready};
 wire sys_rst_n = rst_sync[3];
 
 // ---------------- CPU ----------------
@@ -142,7 +155,11 @@ assign c_hold = !(cen && cpu_ready);
 wire cpu_adv = !c_hold;
 wire io_we = cpu_adv && cpu_access && io_hit && !c_rw;
 wire io_re = cpu_adv && cpu_access && io_hit && c_rw;
-always @* c_din = (cpu_access && io_hit) ? io_q : latch;
+// The CPU takes data two clocks or more after its address changes (CPU_DIV),
+// so a register here costs nothing and halves the longest path.
+reg [7:0] io_r;
+always @(posedge clk) io_r <= io_q;
+always @* c_din = (cpu_access && io_hit) ? io_r : latch;
 
 // ROM
 reg [7:0] rom [0:8191];
@@ -238,11 +255,43 @@ mc_acia acia (
     .tx_empty(con_tx_empty), .tx_data(con_tx_data), .tx_rd(con_tx_rd)
 );
 
+// The screen shows what goes out on the serial port. The port waits for
+// the screen, which only matters when the UART is faster than on the board
+// (the simulation): clearing the screen takes 2000 clocks, a byte at 115200
+// baud 2810.
+wire term_ready;
+term80x25 #(.FONT_HEX(FONT_HEX)) term (
+    .clk(clk), .rst_n(sys_rst_n), .in_valid(con_tx_rd), .in_data(con_tx_data), .in_ready(term_ready),
+    .pclk(pclk), .prst_n(prst_n), .rgb(rgb), .hsync(hsync), .vsync(vsync), .de(de)
+);
+
+wire       cmd_valid;
+wire [7:0] cmd_code, cmd_len, pay_raddr, pay_rdata;
+// the disk on the PC, in place of the SD card when the PC offers it
+wire        h_attached, h_rd, h_wr, h_busy, h_bwe;
+wire [31:0] h_lba;
+wire [8:0]  h_baddr;
+wire [7:0]  h_bwdata, h_brdata, x_wdata, x_code, x_len, x_rdata;
+wire        x_we, x_valid, x_req, x_next, x_done, tx_idle;
+wire        link_hold;
+wire [15:0] link_div;
+serial_disk #(.DIV(UART_DIV), .RETRY(RETRY)) hdisk (
+    .clk(clk), .por_n(por_n), .rst_n(sys_rst_n), .off(sdcard_btn),
+    .attached(h_attached), .reset_req(pc_reset), .div(link_div),
+    .rd_start(h_rd), .wr_start(h_wr), .lba(h_lba), .busy(h_busy),
+    .baddr(h_baddr), .bwe(h_bwe), .bwdata(h_bwdata), .brdata(h_brdata),
+    .x_we(x_we), .x_wdata(x_wdata), .x_valid(x_valid), .code(cmd_code), .len(cmd_len),
+    .x_req(x_req), .x_code(x_code), .x_len(x_len), .x_next(x_next), .x_rdata(x_rdata), .x_done(x_done),
+    .tx_idle(tx_idle), .hold(link_hold)
+);
+
 wire [2:0] sd_state;
 mc_sd #(.SIMULATE(SIMULATE)) sdc (
     .clk(clk), .rst_n(sys_rst_n), .reg_(la[2:0]),
     .we(io_we && la[3] && la[2:0] <= 3'd4), .re(io_re && la[3] && la[2:0] <= 3'd4),
     .wdata(c_dout), .rdata(sd_q), .state_q(sd_state),
+    .attached(h_attached), .h_rd_start(h_rd), .h_wr_start(h_wr), .h_lba(h_lba), .h_busy(h_busy),
+    .h_baddr(h_baddr), .h_bwe(h_bwe), .h_bwdata(h_bwdata), .h_brdata(h_brdata),
     .sdclk(sdclk), .sdcmd(sdcmd), .sddat(sddat)
 `ifdef VERILATOR
     , .sdcmd_in(sdcmd_in), .sddat_in(sddat_in)
@@ -255,22 +304,24 @@ mc_timer #(.TICK(TICK)) tmr (
 );
 
 wire irq_block;
-assign c_irq = (timer_q[7] || acia_irq) && !irq_block;
+reg irq_r;
+always @(posedge clk) irq_r <= timer_q[7] || acia_irq;
+assign c_irq = irq_r && !irq_block;
 
 // ---------------- ICE ----------------
-wire       cmd_valid;
-wire [7:0] cmd_code, cmd_len, pay_raddr, pay_rdata;
 wire       rsp_we, rsp_send, rsp_busy;
 wire [7:0] rsp_waddr, rsp_wdata, rsp_code, rsp_len;
 
-dbg_link #(.DIV(UART_DIV)) link (
-    .clk(clk), .rst_n(por_n), .uart_rx(uart_rx), .uart_tx(uart_tx),
+dbg_link link (
+    .clk(clk), .div(link_div), .rst_n(por_n), .uart_rx(uart_rx), .uart_tx(uart_tx),
     .con_rx_valid(con_rx_valid), .con_rx_data(con_rx_data),
-    .con_tx_empty(con_tx_empty), .con_tx_data(con_tx_data), .con_tx_rd(con_tx_rd),
+    .con_tx_empty(con_tx_empty || !term_ready), .con_tx_data(con_tx_data), .con_tx_rd(con_tx_rd),
     .cmd_valid(cmd_valid), .cmd_code(cmd_code), .cmd_len(cmd_len),
     .pay_raddr(pay_raddr), .pay_rdata(pay_rdata),
     .rsp_we(rsp_we), .rsp_waddr(rsp_waddr), .rsp_wdata(rsp_wdata),
-    .rsp_send(rsp_send), .rsp_code(rsp_code), .rsp_len(rsp_len), .rsp_busy(rsp_busy)
+    .rsp_send(rsp_send), .rsp_code(rsp_code), .rsp_len(rsp_len), .rsp_busy(rsp_busy),
+    .x_we(x_we), .x_wdata(x_wdata), .x_valid(x_valid), .x_req(x_req), .x_code(x_code), .x_len(x_len),
+    .x_next(x_next), .x_rdata(x_rdata), .x_done(x_done), .tx_idle(tx_idle), .hold(link_hold)
 );
 
 // device state for the ICE (space 2): maps 0-15, mapper, flags, timer,

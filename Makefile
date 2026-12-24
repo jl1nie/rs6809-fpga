@@ -3,6 +3,9 @@
 #   make rom6809 ROM=path/to/6809M.bin   the 6809 boot ROM (NitrOS-9 kit) -> m6809/rom6809.hex
 #   make rom68k                          the 68000 boot ROM and ICE stub   -> m68k/rom/*.hex
 #   make sim                             Verilator models of both machines (sim/build/sim_mc09, sim_t68k)
+#   make testterm                        the HDMI console's terminal against pyte (pip install pyte)
+#   make host                            the PC program (console, disk, ICE door): host/target/release/tn20k
+#   make testdisk                        NitrOS-9 from a disk on the PC, in the simulation
 #   make test6809 SD6809=...             NitrOS-9 + BASIC09 in the simulation (prints 42)
 #   make test6809l2 SD6809L2=...         NitrOS-9 Level 2: mfree (952k), then cc1 hello.c (Hello from C: 42)
 #   make test68k-tty2 SD68K=...          FUZIX: login and ps on the second terminal (DUART channel B)
@@ -14,7 +17,7 @@ SD6809L2 ?= ../rs6809/artifacts/level2/multicomp09-level2.img
 SD68K ?= sim/build/sd68k.img
 RS6809 ?= ../rs6809/target/release/rs6809
 
-.PHONY: rom6809 rom68k sim test6809 test6809l2 test68k-tty2 check6809 check68k clean
+.PHONY: rom6809 rom68k sim testterm host testdisk test6809 test6809l2 test68k-tty2 check6809 check68k clean gui testhost
 
 rom6809:
 	python3 tools/bin2hex.py $(ROM) m6809/rom6809.hex 8192
@@ -24,10 +27,29 @@ rom68k:
 	$(MAKE) -C m68k/rom
 
 sim: rom68k
-	$(MAKE) -C sim mc09 t68k
+	$(MAKE) -C sim mc09 term t68k
+
+host:
+	cd host && cargo build --release
+
+# the same with a window: disk images, console, files
+gui:
+	cd host && cargo build --release --features gui
+
+testhost:
+	cd host && cargo test --features gui
+
+testdisk: host
+	$(MAKE) -C sim sdisk
+	for s in 1 2 3; do sim/build/sim_sdisk $$s || exit 1; done
+	for t in boot noise write ice; do python3 tests/serial_disk_test.py $$t sim/build/sim_mc09 host/target/release/tn20k $(SD6809) || exit 1; done
+
+testterm:
+	$(MAKE) -C sim term
+	python3 tests/term_test.py sim/build/sim_term
 
 test6809:
-	cd sim/build && ./sim_mc09 -s $(abspath $(SD6809)) -S ../../tests/nitros9-basic09.tsv -u " 42"
+	cd sim/build && ./sim_mc09 -s $(abspath $(SD6809)) -S ../../tests/nitros9-basic09.tsv -u "42"
 
 test6809l2:
 	cd sim/build && ./sim_mc09 -s $(abspath $(SD6809L2)) -S ../../tests/level2.tsv -u "Total:"

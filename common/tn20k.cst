@@ -1,4 +1,4 @@
-// Tang Nano 20K pins shared by both machines. The SDRAM in the package
+// Tang Nano 20K pins of the 6809 machine (the 68000's: m68k/tn20k_68k.cst). The SDRAM in the package
 // needs no constraints: its ports are named O_sdram_* and IO_sdram_dq.
 IO_LOC "clk_27m" 4;
 IO_PORT "clk_27m" IO_TYPE=LVCMOS33 PULL_MODE=UP;
@@ -42,3 +42,13 @@ IO_PORT "sd_dat[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
 IO_PORT "sd_dat[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
 IO_PORT "sd_dat[2]" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
 IO_PORT "sd_dat[3]" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
+
+// HDMI: clock, blue, green, red (emulated differential outputs)
+IO_LOC "tmds_clk_p" 33,34;
+IO_PORT "tmds_clk_p" PULL_MODE=NONE DRIVE=8;
+IO_LOC "tmds_d_p[0]" 35,36;
+IO_PORT "tmds_d_p[0]" PULL_MODE=NONE DRIVE=8;
+IO_LOC "tmds_d_p[1]" 37,38;
+IO_PORT "tmds_d_p[1]" PULL_MODE=NONE DRIVE=8;
+IO_LOC "tmds_d_p[2]" 39,40;
+IO_PORT "tmds_d_p[2]" PULL_MODE=NONE DRIVE=8;
