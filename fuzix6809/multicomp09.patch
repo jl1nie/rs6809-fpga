@@ -1,0 +1,122 @@
+diff --git a/Kernel/platform/platform-multicomp09/multicomp09.s b/Kernel/platform/platform-multicomp09/multicomp09.s
+index 294bf51..bf2f74a 100644
+--- a/Kernel/platform/platform-multicomp09/multicomp09.s
++++ b/Kernel/platform/platform-multicomp09/multicomp09.s
+@@ -145,35 +145,20 @@ _plt_monitor:
+ 	orcc	#0x10
+ 	bra	_plt_monitor
+ 
+-_plt_reboot:
+-	orcc 	#0x10		; turn off interrupts
+-        bra     _plt_reboot    ; [NAC HACK 2016May07] endless loop
+-
+-
+-        lda	#0x38		; put RAM block in memory
+-	sta	0xffa8		;
+-	;; copy reboot bounce routine down
+-	ldx	#0		;
+-	ldu	#bounce@
+-loop@	lda	,u+
+-	sta	,x+
+-	cmpu	#bounce_end@
+-	bne	loop@
+-	jmp	0		;
+-	;; this code is PIC and gets copied down to
+-	;; low memory on reboot to bounce to the reset
+-	;; vector.
+-bounce@
+-	;; [NAC HACK 2016May01] todo.. for multicomp need to re-enable the ROM.
+-	;; how to test this??
+-	lda	#0x06		; reset GIME (map in internal 32k rom)
+-	sta  	0xff90
+-	clr	0xff91
+-	clr	0x72
+-	jmp	[0xfffe]	; jmp to reset vector
+-bounce_end@
++	.area	.text
+ 
++;;; Below the ROM's place, and the kernel's map is 1:1: this goes on where it
++;;; is when the MMU goes off and the ROM comes back, as after a reset.
++_plt_reboot:
++	orcc	#0x50
++	lda	#TIMER_OFF
++	sta	TIMER
++	jsr	map_kernel
++	clra
++	sta	MMUADR
++	jmp	[0xfffe]
+ 
++	.area	.common
+ 
+ ;;; Turn off interrupts
+ ;;;    takes: nothing
+@@ -312,7 +297,8 @@ xinihw:	rts
+ ;;;   returns: nothing
+ _program_vectors:
+ 	;; copy the common section into user-space
+-	pshs	y
++	pshs	y,cc
++	orcc	#0x10		; an interrupt changes MMUADR
+ 	ldy	#MMUADR
+ 
+ 	;; setup the null pointer / sentinal bytes in low process memory
+@@ -333,7 +319,7 @@ _program_vectors:
+ 	;; and restore it
+ 	sta	1,y		; MMUDAT
+ 
+-	puls	pc,y	     	; restore reg and return
++	puls	pc,y,cc	     	; restore reg and return
+ 
+ 
+ 
+@@ -371,8 +357,10 @@ map_proc:
+ map_kernel:
+ 	pshs	a
+ 	lda	#MMU_MAP1	; flip to mmu map 1 (kernel)
+-	sta	MMUADR
++	;; Set the copy first: an interrupt between the two stores puts
++	;; back the map that the copy names (map_save, map_restore).
+ 	sta	curr_tr		; save copy
++	sta	MMUADR
+ 	puls 	a,pc
+ 
+ ;;; User is in MAP0 with the top 8K as common
+@@ -433,8 +421,8 @@ map_proc_2:
+ 	std	,x		; Write A to MMUADR to set MAPSEL=6, then write B to MMUDAT
+ 
+ 	lda	#MMU_MAP0
++	sta	curr_tr		; remember new TR setting (first: see map_kernel)
+ 	sta	,x		; new mapping goes live here
+-	sta	curr_tr		; and remember new TR setting
+ 	puls	x,y,a,b,pc	; so had better include common!
+ 
+ ;;;
+diff --git a/Standalone/filesystem-src/etc-files/inittab b/Standalone/filesystem-src/etc-files/inittab
+index d77fd92..74763d1 100644
+--- a/Standalone/filesystem-src/etc-files/inittab
++++ b/Standalone/filesystem-src/etc-files/inittab
+@@ -7,7 +7,7 @@ is:s:respawn:/bin/sh
+ # Start up
+ rc::bootwait:/etc/rc
+ # Terminals
+-01:3:respawn:getty /dev/tty1
++01:3:respawn:getty /dev/tty1 9600 vt100 80 25
+ 02:3:off:getty /dev/tty2
+ 03:3:off:getty /dev/tty3
+ # Reboot
+diff --git a/Standalone/filesystem-src/etc-files/termcap b/Standalone/filesystem-src/etc-files/termcap
+index 5b6ea98..42be6c1 100644
+--- a/Standalone/filesystem-src/etc-files/termcap
++++ b/Standalone/filesystem-src/etc-files/termcap
+@@ -26,3 +26,11 @@ xterm|X11 terminal emulator:\
+ 	:vb=\E[?5h\E[?5l:ve=\E[?12l\E[?25h:vi=\E[?25l:\
+ 	:vs=\E[?12;25h:
+ 
++vt100|80x25 console of the Tang Nano 20K, and VT100 terminals:\
++	:am:bs:co#80:it#8:li#25:\
++	:al=\E[L:bl=^G:cd=\E[J:ce=\E[K:cl=\E[H\E[J:cm=\E[%i%d;%dH:\
++	:cr=^M:cs=\E[%i%d;%dr:dc=\E[P:dl=\E[M:do=^J:ho=\E[H:\
++	:kb=^H:kd=\E[B:kl=\E[D:kr=\E[C:ku=\E[A:le=^H:\
++	:me=\E[m:mr=\E[7m:md=\E[1m:nd=\E[C:rc=\E8:sc=\E7:\
++	:se=\E[27m:sf=^J:so=\E[7m:sr=\EM:ta=^I:\
++	:ue=\E[24m:up=\E[A:us=\E[4m:ve=\E[?25h:vi=\E[?25l:

@@ -14,4 +14,11 @@ In the bitstream:
   directory camelforth-6809; the ROM is 6809M.bin there.
 - The console font: Spleen, BSD-2-Clause, spleen.txt.
 
+FUZIX (fuzix6809-system.img, fuzix6809-games.img): the kernel is GPL-2.0, the
+library LGPL-2, the programs have licences of their own: FUZIX-LICENCE.txt and
+FUZIX-CREDITS.txt. The images are separate works beside the programs here.
+Their complete source is fuzix6809-source.tar.gz of the same release:
+https://github.com/EtchedPixels/FUZIX at the commit named in its
+README.rs6809-fpga, with multicomp09.patch.
+
 In the programs: Rust crates, each under its own licence, THIRD-PARTY.txt.

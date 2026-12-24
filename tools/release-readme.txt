@@ -1,11 +1,14 @@
-NitrOS-9 on a Tang Nano 20K
-===========================
+FUZIX and NitrOS-9 on a Tang Nano 20K
+=====================================
 https://github.com/jl1nie/rs6809-fpga
 
   tn20k-gui.exe          the window: writes the board's flash, boots images,
                          shows the console, copies files
   tn20k.exe              the same for the command line (tn20k --help)
   rs6809fpga_6809.fs     the 6809 machine for the FPGA (GW2AR-18C)
+  fuzix6809-system.img   FUZIX, a small Unix
+  fuzix6809-games.img    its games, a second disk
+  manual.md, manual-ja.md    how to use it all, in English and Japanese
 
 First time
 1. Connect the board by USB. Windows installs FTDI's driver by itself when it
@@ -16,8 +19,9 @@ First time
    With the command line:
      tn20k --save-flash before.bin
      tn20k --write-flash rs6809fpga_6809.fs
-3. "Add..." a NitrOS-9 image and press "Boot". The console also appears on
-   HDMI.
+3. "Add..." both fuzix6809 images, click fuzix6809-system.img, choose the
+   other as "Second disk", and press "Boot". Log in as root. The console also
+   appears on HDMI. End with "reboot", then "Stop": see the manual.
 
 If the board was found before and stops answering: unplug its USB cable and
 plug it in again. (Its USB chip can stop; the FPGA is not the cause.)

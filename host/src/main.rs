@@ -10,18 +10,20 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use tn20k::board::{Board, Port, BASE_BAUD};
 use tn20k::image::Image;
 use tn20k::link::{find_port, ice_door, load_script, Clock, Input, Typist};
+use tn20k::rbf::{boot_word, new_disk, same_file};
 
 const HELP: &str = "\
 tn20k - console, disk and ICE door over the Tang Nano 20K's USB serial port
 
   tn20k --disk multicomp09-level2.img     boot NitrOS-9 from the image
+  tn20k --disk fuzix6809-sd.img           the same with FUZIX
   tn20k                                   only a terminal (disk: the SD card)
   tn20k --list                            the serial ports
 
 The board reads and writes the image in place of the SD card, so no card is
 needed; the image is laid out as the card, sector 0 first. With --disk the
-machine is reset, and NITROS9 is typed at every CamelForth prompt (also after
-the S2 button).
+machine is reset, and NITROS9 or FUZIX, as the image has it, is typed at every
+CamelForth prompt (also after the S2 button).
 
 rs6809's ICE can be used at the same time:
   rs6809 --fpga tcp:127.0.0.1:6820 --ice
@@ -29,11 +31,14 @@ rs6809's ICE can be used at the same time:
   -p, --port PORT    COM7, /dev/ttyUSB1, or tcp:HOST:PORT (the simulation);
                      default: look for the board
   -d, --disk IMAGE   the disk
-      --discard      do not write to the image: changes are lost at the end
+      --disk2 FILE   a second disk: /d1 in NitrOS-9, /dev/hda2 in FUZIX
+      --new-disk F   make F, an empty NitrOS-9 disk of 4 MB, and end
+      --discard      do not write to the images: changes are lost at the end
   -b, --baud N       line speed with --disk (default 921600)
-      --boot TEXT    typed at the CamelForth prompt (default NITROS9; \"\": nothing)
+      --boot TEXT    typed at the CamelForth prompt (default: NITROS9 or
+                     FUZIX, as the image has it; \"\": nothing)
       --no-reset     do not reset the machine at the start
-      --no-clock     do not answer \"Time ?\" after a boot with the PC's time
+      --no-clock     do not answer the questions for the time at a boot
       --ice-port N   TCP port for the ICE (default 6820; 0: none)
       --script FILE  type from a file: lines \"wait for<TAB>send\"; no keyboard
       --until TEXT   after the script, end when the console shows TEXT
@@ -53,6 +58,8 @@ disk back to the SD card.
 struct Options {
     port: Option<String>,
     disk: Option<String>,
+    disk2: Option<String>,
+    new_disk: Option<String>,
     discard: bool,
     baud: Option<u32>,
     boot: Option<String>,
@@ -74,6 +81,8 @@ fn options() -> Result<Options, String> {
         match a.as_str() {
             "-p" | "--port" => o.port = Some(value()?),
             "-d" | "--disk" => o.disk = Some(value()?),
+            "--disk2" => o.disk2 = Some(value()?),
+            "--new-disk" => o.new_disk = Some(value()?),
             "--discard" => o.discard = true,
             "-b" | "--baud" => o.baud = Some(value()?.parse().ok().filter(|b| *b >= 1200).ok_or("--baud: a number from 1200")?),
             "--boot" => o.boot = Some(value()?),
@@ -236,9 +245,24 @@ fn run() -> Result<(), String> {
     if o.save_flash.is_some() || o.write_flash.is_some() {
         return flash(o);
     }
-    let image = match &o.disk {
-        Some(d) => Some(Image::open(d, !o.discard).map_err(|e| format!("{d}: {e}"))?),
-        None => None,
+    if let Some(f) = &o.new_disk {
+        std::fs::File::create_new(f).and_then(|mut n| n.write_all(&new_disk())).map_err(|e| format!("{f}: {e}"))?;
+        return Ok(());
+    }
+    let word = o.disk.as_ref().map_or("", |d| boot_word(d).ok().flatten().unwrap_or("NITROS9"));
+    let image = match (&o.disk, &o.disk2) {
+        (Some(d), two) => {
+            let mut i = Image::open(d, !o.discard).map_err(|e| format!("{d}: {e}"))?;
+            if let Some(t) = two {
+                if same_file(d, t) {
+                    return Err("--disk2: the same file as --disk".into());
+                }
+                i.add_second(t, !o.discard, word == "FUZIX").map_err(|e| format!("{t}: {e}"))?;
+            }
+            Some(i)
+        }
+        (None, Some(_)) => return Err("--disk2 needs --disk".into()),
+        (None, None) => None,
     };
     let script = match &o.script {
         Some(s) => load_script(s).map_err(|e| format!("{s}: {e}"))?,
@@ -262,13 +286,13 @@ fn run() -> Result<(), String> {
             .attach(o.baud.unwrap_or(8 * BASE_BAUD), !o.no_reset)
             .map_err(on_line)?
             .ok_or(format!("{name}: the board does not answer (the 6809 machine's bitstream? the right port?)"))?;
-        note += &format!(", {speed} baud, disk {d}{}", if o.discard { " (changes are not kept)" } else { "" });
+        note += &format!(", {speed} baud, disk {d}{}{}", o.disk2.as_ref().map_or(String::new(), |t| format!(" and {t}")), if o.discard { " (changes are not kept)" } else { "" });
     }
     eprintln!("[{note}; Ctrl-] quits]");
 
-    let boot = o.boot.unwrap_or(if o.disk.is_some() { "NITROS9".into() } else { String::new() });
+    let boot = o.boot.unwrap_or(word.into());
     // a script may have its own answer
-    let own = script.iter().any(|s| s.0.starts_with(b"Time ?"));
+    let own = script.iter().any(|s| Clock::is_for(&s.0));
     let clock = (o.disk.is_some() && !o.no_clock && !own).then(Clock::default);
     let mut typist = Typist::new(&boot, script, o.until);
     let raw = if o.script.is_none() {

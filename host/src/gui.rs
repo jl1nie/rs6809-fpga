@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use tn20k::rbf::{from_os9_text, looks_like_text, make_name, to_os9_text, Entry, Volume, FILE_ATTR};
+use tn20k::rbf::{boot_word, is_fuzix_disk, from_os9_text, looks_like_text, make_name, new_disk, to_os9_text, Entry, Volume, FILE_ATTR};
 
 const AMBER: Color32 = Color32::from_rgb(0xff, 0xb0, 0x00);
 const BRIGHT: Color32 = Color32::from_rgb(0xff, 0xe0, 0x90);
@@ -117,19 +117,37 @@ struct Item {
     keep: bool,
     about: String,
     bootable: bool,
+    /// For FUZIX, not NitrOS-9.
+    fuzix: bool,
+    /// Can be another image's second disk.
+    data: bool,
+    /// The path of its second disk.
+    second: Option<String>,
 }
 
 impl Item {
     fn new(path: String, keep: bool) -> Item {
-        let mut i = Item { path, keep, about: String::new(), bootable: false };
+        let mut i = Item { path, keep, about: String::new(), bootable: false, fuzix: false, data: false, second: None };
         i.look();
         i
     }
 
     fn look(&mut self) {
-        (self.about, self.bootable) = match Volume::open(&self.path) {
+        let volume = Volume::open(&self.path);
+        self.data = volume.is_ok();
+        self.fuzix = false;
+        if volume.is_err() {
+            let boots = boot_word(&self.path).is_ok_and(|w| w.is_some());
+            let data = std::fs::File::open(&self.path).and_then(|mut f| is_fuzix_disk(&mut f)).unwrap_or(false);
+            if boots || data {
+                (self.bootable, self.data, self.fuzix) = (boots, data, true);
+                self.about = format!("FUZIX  {}", if boots { "boots" } else { "data only" });
+                return;
+            }
+        }
+        (self.about, self.bootable) = match volume {
             Ok(v) => (format!("{}  {}", v.name(), if v.bootable() { "boots" } else { "data only" }), v.bootable()),
-            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => ("not a NitrOS-9 disk".into(), false),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => ("not a disk for NitrOS-9 or FUZIX".into(), false),
             Err(e) => (e.to_string(), false),
         };
     }
@@ -209,6 +227,7 @@ impl Browser {
 
 struct Options {
     image: Option<String>,
+    disk2: Option<String>,
     start: bool,
     discard: bool,
     files: bool,
@@ -238,8 +257,8 @@ struct App {
     /// Images changed here since the machine last booted: it must not go on
     /// with what it remembers of them.
     stale: BTreeSet<String>,
-    /// The image the machine booted from.
-    booted: Option<String>,
+    /// The image the machine booted from, and its second disk.
+    booted: Option<(String, Option<String>)>,
     texture: Option<egui::TextureHandle>,
     texture_of: (u64, bool),
     shot: Option<(Instant, PathBuf)>,
@@ -261,12 +280,22 @@ impl App {
             .lines()
             .filter_map(|l| l.split_once('|').map(|(k, p)| Item::new(p.into(), k == "1")))
             .collect();
+        for (p, second) in stored("seconds").unwrap_or_default().lines().filter_map(|l| l.split_once('|')) {
+            if items.iter().any(|i| i.path == second) {
+                items.iter_mut().filter(|i| i.path == p).for_each(|i| i.second = Some(second.into()));
+            }
+        }
         let mut chosen = (!items.is_empty()).then_some(0);
-        if let Some(p) = o.image {
-            let p = std::path::absolute(&p).map_or(p, |a| a.to_string_lossy().into_owned());
-            items.retain(|i| i.path != p);
+        let full = |p: String| std::path::absolute(&p).map_or(p, |a| a.to_string_lossy().into_owned());
+        if let Some(p) = o.image.map(full) {
+            let second = o.disk2.map(full);
+            items.retain(|i| i.path != p && Some(&i.path) != second.as_ref());
             items.push(Item::new(p, !o.discard));
             chosen = Some(items.len() - 1);
+            if let Some(s) = second {
+                items.last_mut().unwrap().second = Some(s.clone());
+                items.push(Item::new(s, !o.discard));
+            }
         }
         let ctx = cc.egui_ctx.clone();
         let mut app = App {
@@ -315,18 +344,28 @@ impl App {
         });
     }
 
+    /// What the machine remembers of the disks still holds.
+    fn can_go_on(&self, i: &Item) -> bool {
+        let good = |p: &String| !self.stale.contains(p) && self.items.iter().any(|i| i.path == *p && i.keep);
+        self.booted.as_ref().is_some_and(|(p, second)| *p == i.path && *second == i.second) && good(&i.path) && i.second.as_ref().is_none_or(good)
+    }
+
     fn start(&mut self, reset: bool) {
         let Some(i) = self.chosen else { return };
         let item = &self.items[i];
         self.message = None;
         if reset {
             self.stale.clear();
-            self.booted = Some(item.path.clone());
+            self.booted = Some((item.path.clone(), item.second.clone()));
         }
         self.engine.send(Cmd::Start(Start {
             port: self.port.clone(),
             path: item.path.clone(),
             keep: item.keep,
+            second: item.second.clone().map(|p| {
+                let keep = self.items.iter().find(|i| i.path == p).is_some_and(|i| i.keep);
+                (p, keep)
+            }),
             baud: if self.slow { 115_200 } else { 921_600 },
             reset,
             set_clock: self.set_clock,
@@ -346,6 +385,35 @@ impl App {
         self.open_browser();
     }
 
+    /// The files the machine uses.
+    fn busy(&self) -> Vec<String> {
+        let s = self.engine.shared();
+        s.path.iter().chain(&s.second).cloned().collect()
+    }
+
+    fn new_disk(&mut self) {
+        let Some(to) = rfd::FileDialog::new().add_filter("NitrOS-9", &["dsk"]).set_file_name("data.dsk").save_file() else { return };
+        self.make_disk(to);
+    }
+
+    fn make_disk(&mut self, to: PathBuf) {
+        // the dialog asked before an old file is replaced
+        let p = to.to_string_lossy().into_owned();
+        if self.busy().contains(&p) {
+            return self.say(Err("cannot write over the image in use".into()));
+        }
+        match std::fs::write(&to, new_disk()) {
+            Ok(()) => {
+                self.stale.insert(p.clone());
+                self.items.retain(|i| i.path != p);
+                self.browser = Browser::default();
+                self.add(vec![to]);
+                self.say(Ok("An empty NitrOS-9 disk of 4 MB. Choose it as the second disk of the image you boot: it is /d1 there.".into()));
+            }
+            Err(e) => self.say(Err(format!("{}: {e}", to.display()))),
+        }
+    }
+
     fn copy_image(&mut self) {
         let Some(i) = self.chosen else { return };
         let from = PathBuf::from(&self.items[i].path);
@@ -356,8 +424,7 @@ impl App {
             d = d.set_directory(p);
         }
         let Some(to) = d.save_file() else { return };
-        let busy = self.engine.shared().path.clone();
-        if self.items.iter().any(|i| Path::new(&i.path) == to && Some(&i.path) == busy.as_ref()) || to == from {
+        if self.busy().iter().any(|p| Path::new(p) == to) || to == from {
             return self.say(Err("cannot write over the image in use or the original".into()));
         }
         match std::fs::copy(&from, &to) {
@@ -499,16 +566,16 @@ impl App {
 
     // the window's parts
 
-    fn library(&mut self, ui: &mut egui::Ui, state: State, busy: Option<&str>) {
+    fn library(&mut self, ui: &mut egui::Ui, state: State, busy: &[String]) {
         ui.add_space(6.0);
         ui.heading("Images");
         let mut choose = None;
         egui::ScrollArea::vertical().max_height((ui.available_height() - 285.0).max(120.0)).show(ui, |ui| {
             if self.items.is_empty() {
-                ui.label("Add a NitrOS-9 image (.img / .dsk), or drop the file here.");
+                ui.label("Add a NitrOS-9 or FUZIX image (.img / .dsk), or drop the file here.");
             }
             for (i, item) in self.items.iter().enumerate() {
-                let running = busy == Some(&item.path);
+                let running = busy.contains(&item.path);
                 let mut job = egui::text::LayoutJob::default();
                 let style = ui.style();
                 let mark = if running { "> " } else { "" };
@@ -529,26 +596,50 @@ impl App {
         ui.separator();
         ui.horizontal_wrapped(|ui| {
             if ui.button("Add…").clicked() {
-                if let Some(p) = rfd::FileDialog::new().add_filter("NitrOS-9", &["img", "dsk", "os9"]).add_filter("*", &["*"]).pick_files() {
+                if let Some(p) = rfd::FileDialog::new().add_filter("Disk images", &["img", "dsk", "os9"]).add_filter("*", &["*"]).pick_files() {
                     self.add(p);
                 }
             }
+            if ui.button("New…").on_hover_text("An empty NitrOS-9 disk of 4 MB, for your files").clicked() {
+                self.new_disk();
+            }
             let Some(i) = self.chosen else { return };
-            let used = busy == Some(&self.items[i].path);
+            let used = busy.contains(&self.items[i].path);
             if ui.add_enabled(!used, egui::Button::new("Copy…")).clicked() {
                 self.copy_image();
             }
             let r = ui.add_enabled(!used, egui::Button::new("Remove"));
             if r.on_hover_text("The file stays").clicked() {
-                self.items.remove(i);
+                let gone = self.items.remove(i).path;
+                self.items.iter_mut().filter(|i| i.second.as_ref() == Some(&gone)).for_each(|i| i.second = None);
                 self.chosen = (!self.items.is_empty()).then(|| i.min(self.items.len() - 1));
                 self.open_browser();
             }
         });
         if let Some(item) = self.chosen.and_then(|i| self.items.get_mut(i)) {
-            let used = busy == Some(&item.path);
+            let used = busy.contains(&item.path);
             ui.add_enabled(!used, egui::Checkbox::new(&mut item.keep, "Keep what the OS writes"))
                 .on_hover_text("If not, what the OS writes is lost at the end");
+        }
+        if let Some(i) = self.chosen.filter(|i| self.items[*i].bootable) {
+            let me = &self.items[i];
+            let fit: Vec<(String, String)> = self.items.iter().filter(|o| o.path != me.path && o.data && o.fuzix == me.fuzix).map(|o| (o.path.clone(), o.name())).collect();
+            let place = if me.fuzix { "/usr/games" } else { "/d1" };
+            let used = busy.contains(&me.path);
+            let second = &mut self.items[i].second;
+            let shown = second.as_ref().map_or("none".into(), |p| file_name(Path::new(p)));
+            ui.add_enabled_ui(!used, |ui| {
+                ui.horizontal(|ui| {
+                    let label = ui.label("Second disk");
+                    let r = egui::ComboBox::from_id_salt("second").width(150.0).truncate().selected_text(shown).show_ui(ui, |ui| {
+                        ui.selectable_value(second, None, "none");
+                        for (p, n) in fit {
+                            ui.selectable_value(second, Some(p), n);
+                        }
+                    });
+                    r.response.labelled_by(label.id).on_hover_text(format!("One of the images above; {place} in the OS"));
+                });
+            });
         }
         ui.separator();
         ui.add_enabled_ui(state == State::Idle, |ui| {
@@ -565,7 +656,7 @@ impl App {
                     self.ports = tn20k::link::ports();
                 }
             });
-            ui.checkbox(&mut self.set_clock, "Answer the question for the time");
+            ui.checkbox(&mut self.set_clock, "Answer the questions for the time");
             ui.checkbox(&mut self.slow, "Slow line (115200)");
             if ui.button("Board flash…").on_hover_text("Write the FPGA's design to the board").clicked() {
                 self.flash = Some(flashui::Dialog::new(self.board));
@@ -582,7 +673,7 @@ impl App {
             if state == State::Idle {
                 let item = self.chosen.and_then(|i| self.items.get(i));
                 let boots = item.is_some_and(|i| i.bootable);
-                let again = item.is_some_and(|i| self.booted.as_ref() == Some(&i.path) && !self.stale.contains(&i.path) && i.keep);
+                let again = item.is_some_and(|i| self.can_go_on(i));
                 let b = egui::Button::new(RichText::new("Boot").color(Color32::BLACK).strong()).fill(AMBER);
                 if ui.add_enabled(boots, b).clicked() {
                     self.start(true);
@@ -660,11 +751,11 @@ impl App {
         }
     }
 
-    fn files(&mut self, ui: &mut egui::Ui, busy: Option<&str>) {
+    fn files(&mut self, ui: &mut egui::Ui, busy: &[String]) {
         if self.browser.path.is_empty() {
             return;
         }
-        let locked = busy == Some(&self.browser.path);
+        let locked = busy.contains(&self.browser.path);
         let mut go = None;
         ui.horizontal(|ui| {
             if ui.link("/").clicked() {
@@ -747,7 +838,7 @@ impl App {
         }
     }
 
-    fn dropped(&mut self, ctx: &egui::Context, busy: Option<&str>) {
+    fn dropped(&mut self, ctx: &egui::Context, busy: &[String]) {
         let paths: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if paths.is_empty() || self.ask.is_some() || self.flash.is_some() {
             return;
@@ -756,7 +847,7 @@ impl App {
         if paths.iter().all(image) {
             self.add(paths);
         } else if self.tab == Tab::Files && !self.browser.path.is_empty() && self.browser.error.is_none() {
-            if busy == Some(&self.browser.path) {
+            if busy.contains(&self.browser.path) {
                 self.say(Err("The machine uses this image: stop it first.".into()));
             } else {
                 self.import(paths);
@@ -768,14 +859,15 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        let (state, busy, error) = {
+        let busy = self.busy();
+        let (state, error) = {
             let mut s = self.engine.shared();
-            (s.state, s.path.clone(), s.error.take())
+            (s.state, s.error.take())
         };
         if let Some(e) = error {
             self.say(Err(e));
         }
-        let busy = busy.as_deref();
+        let busy = &busy[..];
         self.dropped(&ctx, busy);
         egui::Panel::left("library").default_size(270.0).show(ui, |ui| self.library(ui, state, busy));
         egui::Panel::top("controls").show(ui, |ui| self.controls(ui, state));
@@ -826,6 +918,8 @@ impl eframe::App for App {
         let flag = |b: bool| if b { "1" } else { "0" };
         let images: Vec<String> = self.items.iter().map(|i| format!("{}|{}", flag(i.keep), i.path)).collect();
         storage.set_string("images", images.join("\n"));
+        let seconds: Vec<String> = self.items.iter().filter_map(|i| Some(format!("{}|{}", i.path, i.second.as_ref()?))).collect();
+        storage.set_string("seconds", seconds.join("\n"));
         storage.set_string("slow", flag(self.slow).into());
         storage.set_string("clock", flag(self.set_clock).into());
     }
@@ -833,7 +927,7 @@ impl eframe::App for App {
 
 /// tn20k-gui [IMAGE] and, mainly for tests, the options below.
 fn options() -> Result<Options, String> {
-    let mut o = Options { image: None, start: false, discard: false, files: false, flash: false, port: None, ice_port: 6820, typed: None, screenshot: None, after: 10.0 };
+    let mut o = Options { image: None, disk2: None, start: false, discard: false, files: false, flash: false, port: None, ice_port: 6820, typed: None, screenshot: None, after: 10.0 };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
@@ -842,6 +936,7 @@ fn options() -> Result<Options, String> {
             "--discard" => o.discard = true,
             "--files" => o.files = true,
             "--flash" => o.flash = true,
+            "--disk2" => o.disk2 = Some(value()?),
             "--port" => o.port = Some(value()?),
             "--ice-port" => o.ice_port = value()?.parse().map_err(|_| "--ice-port: a TCP port")?,
             "--type" => o.typed = Some(value()?),
@@ -900,7 +995,7 @@ mod tests {
     }
 
     fn window(image: &Path, port: Option<String>, files: bool) -> Harness<'static, App> {
-        let o = Options { image: Some(image.to_str().unwrap().into()), start: !files, discard: false, files, flash: false, port, ice_port: 0, typed: None, screenshot: None, after: 0.0 };
+        let o = Options { image: Some(image.to_str().unwrap().into()), disk2: None, start: !files, discard: false, files, flash: false, port, ice_port: 0, typed: None, screenshot: None, after: 0.0 };
         Harness::builder().with_size([1100.0, 640.0]).build_eframe(|cc| App::new(cc, o))
     }
 
@@ -924,7 +1019,7 @@ mod tests {
     fn files_go_in_and_out_of_an_image() {
         let d = temp("files");
         let image = d.join("a.dsk");
-        std::fs::write(&image, blank(2880)).unwrap();
+        std::fs::write(&image, blank(2880, "TEST")).unwrap();
         let mut h = window(&image, None, true);
         h.run_steps(3);
 
@@ -966,10 +1061,42 @@ mod tests {
     }
 
     #[test]
+    fn a_new_disk_is_the_second_one() {
+        let d = temp("second");
+        let (image, data, fuzix) = (d.join("a.dsk"), d.join("data.dsk"), d.join("games.img"));
+        let mut boots = blank(2880, "TEST");
+        boots[34 * 36 * 256..][..2].copy_from_slice(b"OS");
+        boots[0x17] = 1;
+        std::fs::write(&image, boots).unwrap();
+        let mut f = vec![0; 2048];
+        f[512..514].copy_from_slice(&[0x31, 0xc6]);
+        std::fs::write(&fuzix, f).unwrap();
+        let mut h = window(&image, None, true);
+        h.state_mut().add(vec![fuzix.clone()]);
+        h.state_mut().make_disk(data.clone());
+        assert!(names(&data).is_empty());
+        h.state_mut().chosen = Some(0);
+        h.run_steps(3);
+        assert!(h.state().items[0].bootable);
+        h.get_by_label("Second disk").click();
+        h.run_steps(3);
+        assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "games.img").is_none(), "offered a disk of the other system");
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "data.dsk").click();
+        h.run_steps(3);
+        assert_eq!(h.state().items[0].second.as_deref(), data.to_str());
+        h.state_mut().booted = Some((h.state().items[0].path.clone(), h.state().items[0].second.clone()));
+        h.state_mut().stale.clear();
+        assert!(h.state().can_go_on(&h.state().items[0]));
+        h.state_mut().stale.insert(data.to_str().unwrap().into());
+        assert!(!h.state().can_go_on(&h.state().items[0]));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
     fn keys_reach_the_board_and_its_image_is_locked() {
         let d = temp("keys");
         let image = d.join("a.dsk");
-        std::fs::write(&image, blank(2880)).unwrap();
+        std::fs::write(&image, blank(2880, "TEST")).unwrap();
         let (port, typed) = fake_board();
         let mut h = window(&image, Some(port), false);
         for _ in 0..200 {
@@ -1027,7 +1154,7 @@ mod tests {
         static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
         let d = temp("flash");
         let image = d.join("a.dsk");
-        std::fs::write(&image, blank(2880)).unwrap();
+        std::fs::write(&image, blank(2880, "TEST")).unwrap();
         let mut h = window(&image, None, true);
         h.state_mut().board = flashui::Board {
             write: |b, p| {

@@ -1,13 +1,19 @@
 #!/bin/sh
 # make-release.sh VERSION: dist/ with the files of a GitHub release.
 # Run in WSL after Gowin EDA made the bitstream (m6809/build.tcl). Uses
-# Windows' cargo, and the boot ROM and its source from the NitrOS-9 kit (KIT).
+# Windows' cargo, the boot ROM and its source from the NitrOS-9 kit (KIT), and
+# what fuzix6809/build.sh made (FUZIX_OUT).
 set -eu
 cd "$(dirname "$0")/.."
 V=$1
 KIT=${KIT:-../rs6809/reference/nitros9-basic09-starter-kit}
+FUZIX_OUT=${FUZIX_OUT:?the output directory of fuzix6809/build.sh}
 FS=impl/pnr/rs6809fpga_6809.fs
 [ -z "$(git status --porcelain)" ] || { echo "commit first: the release names its source" >&2; exit 1; }
+# FUZIX must come from the files here
+for f in build.sh split.py Dockerfile multicomp09.patch; do
+	tar xzOf "$FUZIX_OUT/fuzix6809-source.tar.gz" fuzix6809-source/$f | cmp - fuzix6809/$f
+done
 # the bitstream must be newer than all that goes into it
 NEW=$(find common m6809 -name '*.v' -newer $FS -o -name '*.vhd' -newer $FS -o -name '*.hex' -newer $FS -o -name '*.cst' -newer $FS -o -name '*.sdc' -newer $FS -o -name '*.tcl' -newer $FS)
 [ -z "$NEW" ] || [ -n "${FS_CHECKED:-}" ] || { echo "newer than the bitstream: $NEW" >&2; exit 1; }
@@ -42,4 +48,17 @@ cp -r $KIT/multicomp6809/camelforth $D/LICENSES/camelforth-6809
 cp $KIT/nitros9-runtime/6809M.bin $D/LICENSES/camelforth-6809/
 chmod -R u+w,a+rX,a-x+X $D
 cp $D/$(basename $FS) dist/
-(cd dist && python3 -m zipfile -c $N.zip $N && sha256sum $N.zip rs6809fpga_6809.fs > SHA256SUMS && cat SHA256SUMS)
+
+# FUZIX, in the Windows archive and alone for the others
+Z=dist/fuzix6809
+G=https://github.com/jl1nie/rs6809-fpga
+mkdir $Z
+cp "$FUZIX_OUT/fuzix6809-system.img" "$FUZIX_OUT/fuzix6809-games.img" $Z/
+for f in LICENCE CREDITS; do tar xzOf "$FUZIX_OUT/fuzix6809-source.tar.gz" fuzix6809-source/$f > $Z/FUZIX-$f.txt; done
+# the manuals' links to each other, and those into the project
+sed "s|(ja/manual.md)|(manual-ja.md)|; s|(\.\./README.md|($G/blob/$V/README.md|g; s|(\.\./fuzix6809)|($G/tree/$V/fuzix6809)|; s|(\(\.\./\)*tn20k-gui.png)|($G/raw/$V/docs/tn20k-gui.png)|" docs/manual.md > $Z/manual.md
+sed "s|(\.\./manual.md)|(manual.md)|; s|(README.md|($G/blob/$V/docs/ja/README.md|g; s|(\.\./\.\./fuzix6809)|($G/tree/$V/fuzix6809)|; s|(\(\.\./\)*tn20k-gui.png)|($G/raw/$V/docs/tn20k-gui.png)|" docs/ja/manual.md > $Z/manual-ja.md
+cp $Z/*.img $Z/manual*.md $D/
+cp $Z/FUZIX-*.txt $D/LICENSES/
+cp "$FUZIX_OUT/fuzix6809-source.tar.gz" dist/
+(cd dist && python3 -m zipfile -c $N.zip $N && python3 -m zipfile -c fuzix6809.zip fuzix6809 && sha256sum $N.zip fuzix6809.zip fuzix6809-source.tar.gz rs6809fpga_6809.fs > SHA256SUMS && cat SHA256SUMS)

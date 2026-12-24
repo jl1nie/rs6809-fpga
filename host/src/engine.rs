@@ -9,6 +9,7 @@ use std::time::Duration;
 use tn20k::board::{Board, Port};
 use tn20k::image::Image;
 use tn20k::link::{find_port, ice_door, Clock, Input, Typist};
+use tn20k::rbf::boot_word;
 
 pub enum Cmd {
     Start(Start),
@@ -25,6 +26,8 @@ pub struct Start {
     pub port: Option<String>,
     pub path: String,
     pub keep: bool,
+    /// The second disk, and whether to keep what is written.
+    pub second: Option<(String, bool)>,
     pub baud: u32,
     /// false: go on with a machine that waits for its disk.
     pub reset: bool,
@@ -46,6 +49,7 @@ pub struct Shared {
     pub state: State,
     /// The image in use, also while connecting.
     pub path: Option<String>,
+    pub second: Option<String>,
     pub line: String,
     pub reads: u64,
     pub writes: u64,
@@ -72,6 +76,7 @@ impl Engine {
             drawn: 0,
             state: State::Idle,
             path: None,
+            second: None,
             line: String::new(),
             reads: 0,
             writes: 0,
@@ -126,6 +131,7 @@ impl Worker {
             self.set(|s| {
                 s.state = State::Connecting;
                 s.path = Some(start.path.clone());
+                s.second = start.second.as_ref().map(|s| s.0.clone());
                 s.error = None;
                 (s.reads, s.writes) = (0, 0);
                 s.line.clear();
@@ -135,6 +141,7 @@ impl Worker {
             self.set(|s| {
                 s.state = State::Idle;
                 s.path = None;
+                s.second = None;
                 s.error = end.err();
             });
             if quit {
@@ -145,7 +152,11 @@ impl Worker {
 
     /// Ok(true): the program ends.
     fn session(&self, o: &Start) -> Result<bool, String> {
-        let image = Image::open(&o.path, o.keep).map_err(|e| format!("{}: {e}", o.path))?;
+        let word = boot_word(&o.path).ok().flatten().unwrap_or("NITROS9");
+        let mut image = Image::open(&o.path, o.keep).map_err(|e| format!("{}: {e}", o.path))?;
+        if let Some((p, keep)) = &o.second {
+            image.add_second(p, *keep, word == "FUZIX").map_err(|e| format!("{p}: {e}"))?;
+        }
         let name = o.port.clone().map_or_else(find_port, Ok)?;
         let on_line = |e: io::Error| format!("{name}: {e}");
         let mut board = Board::new(Port::open(&name).map_err(on_line)?, Some(image));
@@ -158,14 +169,14 @@ impl Worker {
                 s.drawn += 1;
             }
         });
-        let end = self.serve(&mut board, o).map_err(on_line);
+        let end = self.serve(&mut board, o, word).map_err(on_line);
         // also after a failure, for the next program
         let _ = board.leave();
         end
     }
 
-    fn serve(&self, board: &mut Board, o: &Start) -> io::Result<bool> {
-        let mut typist = Typist::new("NITROS9", Default::default(), None);
+    fn serve(&self, board: &mut Board, o: &Start, word: &str) -> io::Result<bool> {
+        let mut typist = Typist::new(word, Default::default(), None);
         let mut clock = Clock::default();
         let mut client: Option<TcpStream> = None;
         let mut counts = (0, 0);

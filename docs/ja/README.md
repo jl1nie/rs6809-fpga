@@ -6,7 +6,7 @@
 
 | 機械 | CPU | メモリ | 装置 | ソフト |
 |---|---|---|---|---|
-| Multicomp09 互換 | cpu09p（6809、デバッグ用ポート付き） | ブート ROM 8KB、Multicomp MMU の先に SDRAM の RAM 1MB | 6850 ACIA（コンソール：USB シリアルと HDMI の 80x25 アンバー文字画面）、SD 制御、50Hz タイマー | SD カードから NitrOS-9 Level 1 と Level 2（1MB） |
+| Multicomp09 互換 | cpu09p（6809、デバッグ用ポート付き） | ブート ROM 8KB、Multicomp MMU の先に SDRAM の RAM 1MB | 6850 ACIA（コンソール：USB シリアルと HDMI の 80x25 アンバー文字画面）、SD 制御、50Hz タイマー | NitrOS-9 Level 1 と Level 2（1MB）、FUZIX 0.5（うち 512KB を使用）。ディスクは USB 経由で PC 上、または SD カード |
 | Tiny68K 互換 | fx68k（68000）、8MHz | SDRAM の RAM 8MB、ブート ROM `$FF0000` | MC68681 DUART（コンソール、GPIO に 2 本目）、SD カード上の IDE レジスタ | FUZIX 0.5（8MB 用に作ったカーネル）、CP/M-68K 1.3 |
 
 rs6809 の機械モデル（`src/machine.rs`、`src/m68k/tiny68k.rs`）が仕様で、ハードウェアがそれに合わせる。計画は [docs/PLAN.md](../PLAN.md)、レジスタ表は [spec-6809.md](../spec-6809.md)、[spec-68k.md](../spec-68k.md)（英語）。
@@ -30,6 +30,7 @@ HDMI コンソールとシリアルのディスクを入れる前に、6809 の�
 Tang Nano 20K の実機（2026 年 12 月 24 日。6809 のビットストリームを SRAM に書き、SD カードなし、ディスクは Windows の PC 上）：
 
 - USB シリアル経由で NitrOS-9 Level 2 が起動し、`mfree` は 952k。`tn20k` の起動からこの表示まで、921600 ボーで 3.0 秒、115200 ボーで 5.7 秒。先読み（1 回の要求で 4 セクタ、直近の 32 セクタをボードに保持）により、`dir` は 0.49 秒から 0.24 秒に、`cc1 hello.c` は 27 秒から 16 秒になった。ボードの USB チップは約 16ms ごとにしかデータを PC に渡さないので、要求の回数が効く。
+- 2 台目のディスク（`--disk2`）：NitrOS-9 Level 2 の `/d1` と、FUZIX の `/dev/hda2`（ゲーム）。書いたファイルはリセット後も残っていた。FUZIX の `reboot` と、終了処理をせずに止めた後の点検も動いた。上流のままの FUZIX のカーネルは、ディスクを読み続けると 1 分以内に暴走した（3 回中 3 回）。MMU への書き込みとその控えの間にタイマー割り込みが入るため。パッチを当てると 9 分間動き続けた。
 - NitrOS-9 Level 1 で、`echo` で書いたファイルと `basic09`（23KB）の複製がリセット後も正しく残る（複製は全バイト一致）。
 - HDMI にコンソールがアンバーで出る。
 
@@ -39,15 +40,19 @@ Tang Nano 20K の実機（2026 年 12 月 24 日。6809 のビットストリー
 
 ## ビルドせずに使う（Windows）
 
+**[マニュアル](manual.md)** に、最初の接続から、FUZIX と NitrOS-9 を 2 台目のディスク付きで使うところまでを書いてある。要点は次のとおり。
+
 [リリース](https://github.com/jl1nie/rs6809-fpga/releases)に、6809 の機械のビットストリームと PC 側のプログラムがある。Gowin EDA もほかのツールも要らない：
 
 1. ボードを USB でつなぐ。ネットにつながっていれば、FTDI のドライバは Windows が自動で入れる。ボードが見つからないときは [FTDI](https://ftdichip.com/drivers/) から入れる。
 2. `tn20k-gui` の「Board flash…」で、ボードのフラッシュの今の内容を保存し、ビットストリームを書き込む。以後、ボードは電源を入れると 6809 の機械として起動する。保存したファイルをビットストリームとして選べば、元の内容に戻せる。
-3. ディスクイメージを追加して「Boot」を押す。
+3. ディスクイメージを追加して「Boot」を押す。リリースには FUZIX が入っている（`fuzix6809-system.img`。ゲームは 2 台目のディスク）。
 
 コマンドなら `tn20k --save-flash before.bin`、続けて `tn20k --write-flash rs6809fpga_6809.fs`。macOS（Apple Silicon）と Linux 用のプログラムもリリースにある（ビットストリームは別ファイル）。フラッシュへの書き込みには [openFPGALoader](https://github.com/trabucayre/openFPGALoader) を使う。この 2 つはボードでは未確認。
 
 ### ディスクイメージ
+
+6809 の機械用の FUZIX は、ソースと一緒にリリースに入れてある。`sh fuzix6809/build.sh 出力先` で上流のソースから作れる（docker を使い、約 1 分）。FUZIX の Multicomp09 版に、パッチ `fuzix6809/multicomp09.patch` を 1 つ当てたもの。
 
 NitrOS-9 にはライセンスの明記がないので、リリースには入れていない。BASIC09 入りの Level 1 のディスクは [NitrOS-9 のキット](https://raw.githubusercontent.com/kyo-ta04/nitros9-basic09-starter-kit/bf60370cfa180636cde3ee305d089d94872de82a/nitros9-runtime/NOS9_mc09_basic09.dsk)にある。Level 2 のディスクは rs6809 で `python3 scripts/build-level2-disk.py --tools` を実行して作る。
 
@@ -132,9 +137,9 @@ E:q
 
 ![tn20k-gui](../tn20k-gui.png)
 
-- **Images**：NitrOS-9 のイメージの一覧。選んで起動し、コピーも作れる。カードのイメージ（`.img`）と、OS-9 のディスクそのもの（`.dsk`、256 バイトのセクタ）の両方が使える（`tn20k --disk` でも同じ）。「Keep what the OS writes」を外すと、変更は停止時に消える。
+- **Images**：NitrOS-9 と FUZIX のイメージの一覧。選んで起動し、コピーを作り、2 台目のディスクを付け（`--disk2`）、NitrOS-9 用の空のディスクも作れる（`--new-disk`）。カードのイメージ（`.img`）と、OS-9 のディスクそのもの（`.dsk`、256 バイトのセクタ）の両方が使える（`tn20k --disk` でも同じ）。「Keep what the OS writes」を外すと、変更は停止時に消える。
 - **Screen**：コンソール。HDMI と同じフォントで描く。起動時の日時の質問には PC の時計で答える。
-- **Files**：イメージの中を見て、PC とファイルをやり取りし、フォルダの作成と削除ができる。テキストの改行は変換する（OS-9 は CR）。使用中のイメージは変更できないので、先に Stop で停止する。変更はファイルに直接書かれるので、コピーを使うこと。
+- **Files**：NitrOS-9 のイメージの中を見て、PC とファイルをやり取りし、フォルダの作成と削除ができる。テキストの改行は変換する（OS-9 は CR）。使用中のイメージは変更できないので、先に Stop で停止する。変更はファイルに直接書かれるので、コピーを使うこと。
 
 キーはそのまま NitrOS-9 に届く。Ctrl-E でプログラムが止まる（Ctrl-C もだが、BASIC09 は無視する）。端末の設定でフロー制御がオフなので、Ctrl-S と Ctrl-Q では表示は止まらない。
 

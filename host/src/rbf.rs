@@ -9,6 +9,9 @@ pub const LSN: usize = 256;
 pub const CARD_START: u32 = 0x28000;
 /// The boot track, "OS" first: what CamelForth's NITROS9 loads.
 const BOOT_LSN: usize = 34 * 36;
+/// Card sector of FUZIX's boot sector; its root file system is $1000 further.
+const FUZIX_BOOT: u64 = 0x30000;
+const FUZIX_MAGIC: [u8; 2] = 12742u16.to_be_bytes();
 const DIR: u8 = 0x80;
 const ENTRY: usize = 32;
 const SEGMENTS: usize = 48;
@@ -82,6 +85,29 @@ pub fn find_disk(f: &mut File) -> io::Result<Option<(Layout, usize)>> {
         }
     }
     Ok(None)
+}
+
+/// The same file, also under another name.
+pub fn same_file(a: &str, b: &str) -> bool {
+    a == b || std::fs::canonicalize(a).is_ok_and(|a| std::fs::canonicalize(b).is_ok_and(|b| a == b))
+}
+
+/// What CamelForth starts the image's system with: NITROS9, FUZIX, or
+/// nothing. A card with both starts NitrOS-9.
+pub fn boot_word(path: &str) -> io::Result<Option<&'static str>> {
+    if Volume::open(path).is_ok_and(|v| v.bootable()) {
+        return Ok(Some("NITROS9"));
+    }
+    let mut f = File::open(path)?;
+    // the boot sector's signature, and the root file system's second block
+    let boot = read_at(&mut f, FUZIX_BOOT * 512 + 510, 2)?;
+    let fs = read_at(&mut f, (FUZIX_BOOT + 0x1000 + 1) * 512, 2)?;
+    Ok((boot == [0x55, 0xaa] && fs == FUZIX_MAGIC).then_some("FUZIX"))
+}
+
+/// A file system of FUZIX (6809) alone, from the file's start.
+pub fn is_fuzix_disk(f: &mut File) -> io::Result<bool> {
+    Ok(read_at(f, 512, 2)? == FUZIX_MAGIC)
 }
 
 pub fn valid_name(name: &str) -> bool {
@@ -468,17 +494,29 @@ pub fn looks_like_text(d: &[u8]) -> bool {
     !d.is_empty() && d.iter().all(|b| matches!(b, 0x20..=0x7e | b'\r' | b'\n' | b'\t' | 0x0c))
 }
 
-/// An empty disk of `total` sectors, for tests.
-#[doc(hidden)]
-pub fn blank(total: usize) -> Vec<u8> {
+/// A new disk of 4 MB for the user's files.
+pub fn new_disk() -> Vec<u8> {
+    use chrono::{Datelike, Timelike};
+    let mut d = blank(16384, "Data");
+    let t = chrono::Local::now();
+    d[0x1a..0x1f].copy_from_slice(&[(t.year() - 1900) as u8, t.month() as u8, t.day() as u8, t.hour() as u8, t.minute() as u8]);
+    d
+}
+
+/// An empty disk of `total` sectors, as OS-9's format makes it.
+pub fn blank(total: usize, name: &str) -> Vec<u8> {
     let map = total.div_ceil(8);
     let root = 1 + map.div_ceil(LSN);
     let mut d = vec![0; total * LSN];
     d[..3].copy_from_slice(&(total as u32).to_be_bytes()[1..]);
     d[4..6].copy_from_slice(&(map as u16).to_be_bytes());
     d[7] = 1;
+    (d[3], d[0x10], d[0x12]) = (18, 3, 18); // as of a floppy disk
     d[8..11].copy_from_slice(&(root as u32).to_be_bytes()[1..]);
-    d[0x1f..0x23].copy_from_slice(b"TES\xd4");
+    d[0x0d] = 0xff;
+    d[0x0e..0x10].copy_from_slice(&(std::process::id() as u16 ^ total as u16).to_be_bytes());
+    d[0x1f..0x1f + name.len()].copy_from_slice(name.as_bytes());
+    d[0x1e + name.len()] |= 0x80;
     for s in (0..root + 2).chain(total..map * 8) {
         d[LSN + s / 8] |= 0x80 >> (s % 8);
     }
