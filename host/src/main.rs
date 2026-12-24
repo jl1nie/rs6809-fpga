@@ -97,7 +97,9 @@ enum Input {
     Quit,
 }
 
-/// The board's BL616 (0403:6010) has two ports: JTAG, then the UART.
+/// The board's BL616 (0403:6010) has two ports: A is JTAG, B the UART. Windows
+/// ends the serial number with the letter and numbers the ports in any order;
+/// elsewhere the UART is the second.
 fn find_port() -> Result<String, String> {
     let mut found: Vec<_> = serialport::available_ports()
         .map_err(|e| e.to_string())?
@@ -105,13 +107,14 @@ fn find_port() -> Result<String, String> {
         .filter_map(|p| match p.port_type {
             serialport::SerialPortType::UsbPort(u) if (u.vid, u.pid) == (0x0403, 0x6010) => {
                 let number: u32 = p.port_name.chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0);
-                Some((number, p.port_name))
+                let uart = u.serial_number.is_some_and(|s| s.ends_with('B'));
+                Some((uart, number, p.port_name))
             }
             _ => None,
         })
         .collect();
     found.sort();
-    found.pop().map(|p| p.1).ok_or("no Tang Nano 20K found; name its port with --port (--list shows them)".into())
+    found.pop().map(|p| p.2).ok_or("no Tang Nano 20K found; name its port with --port (--list shows them)".into())
 }
 
 fn key_bytes(k: KeyEvent) -> Option<Input> {
