@@ -9,7 +9,11 @@
 //   PC to board                          board to PC
 //   80 flags                      ->     90 version flags div(2)
 //      flags: bit 0 the disk is on the PC (else the SD card), bit 1 reset
-//      the machine; div: the clocks per bit of the power-on speed
+//      the machine, bit 2 keys come as 84 and what is outside frames is
+//      noise; in the answer bit 0 the disk is on the PC, bit 1 the board
+//      knows 84; div: the clocks per bit of the power-on speed
+//   84 key                        a key for the console, not answered: the
+//      USB chip may put a false character before what it sends
 //   83 div(2)                     ->     93 div(2), then both change speed;
 //      without a good frame at the new speed in time, back to the old one
 //   81 tag chunk data(128)        <-     91 tag lba(4) count         read
@@ -61,6 +65,9 @@ module serial_disk #(
     output reg [7:0]  x_rdata,
     input             x_done,
     output            hold,           // send nothing else now
+    output reg        framed,         // bytes outside frames are noise
+    output reg        key_valid,      // one cycle
+    output reg [7:0]  key,
     input             tx_idle
 );
 function [15:0] crc16;
@@ -163,7 +170,7 @@ always @* begin
     else case (fr)
     F_HELLO: case (tx_i[1:0])
         2'd0: x_rdata = 8'd2;
-        2'd1: x_rdata = {7'd0, attached};
+        2'd1: x_rdata = {6'd0, 1'b1, attached};
         2'd2: x_rdata = DIV[15:8];
         2'd3: x_rdata = DIV[7:0];
         endcase
@@ -193,7 +200,12 @@ localparam [24:0] QUIET = RETRY >> 7;      // 4 ms without a byte: the rest is l
 reg        flow, flowing;                  // asked; some of it is here
 reg [7:0]  flow_tag;
 reg [24:0] flow_t;
-assign hold = flow;
+// After a speed change nothing is sent until the PC has sent a good frame at
+// the new speed, for half a second at most: bytes at a speed the USB chip has
+// not changed to yet are noise on the console, and seem to be able to stop it.
+reg        quiet;
+reg [24:0] quiet_t;
+assign hold = flow || quiet;
 always @(posedge clk or negedge por_n) begin
     if (!por_n) begin flow <= 1'b0; flowing <= 1'b0; flow_tag <= 8'd0; flow_t <= 25'd0; end
     else if (x_done && fr == F_READ) begin flow <= 1'b1; flowing <= 1'b0; flow_tag <= tx_tag; flow_t <= 25'd0; end
@@ -210,22 +222,25 @@ reg [4:0] rst_cnt;
 always @(posedge clk or negedge por_n) begin
     if (!por_n) begin
         st <= S_IDLE; sector <= 32'd0; tag <= 8'd0; got <= 16'd0; chunk <= 2'd0; timer <= 25'd0;
+        framed <= 1'b0; key_valid <= 1'b0; key <= 8'd0;
         attached <= 1'b0; reset_req <= 1'b0; rst_cnt <= 5'd0; div <= DIV; new_div <= DIV;
         tx_tag <= 8'd0; base <= 32'd0; open <= 1'b0; want <= 2'd0; valid <= 32'd0;
-        switching <= 1'b0; on_trial <= 1'b0; trial <= 25'd0; do_hello <= 1'b0; do_baud <= 1'b0; drop <= 1'b0;
+        switching <= 1'b0; on_trial <= 1'b0; trial <= 25'd0; quiet <= 1'b0; quiet_t <= 25'd0; do_hello <= 1'b0; do_baud <= 1'b0; drop <= 1'b0;
         x_req <= 1'b0; x_code <= 8'd0; x_len <= 8'd7; fr <= F_NONE; tx_i <= 8'd0; tcrc <= 16'hffff; off_s <= 3'd0;
     end else begin
         // ---- commands from the PC ----
         if (rst_cnt != 5'd0) rst_cnt <= rst_cnt - 5'd1; else reset_req <= 1'b0;
+        key_valid <= 1'b0;
         if (good) begin
             on_trial <= 1'b0;              // the new speed works
             case (code)
             8'h80: if (ri == 8'd3) begin
-                attached <= r0[0];
+                attached <= r0[0]; framed <= r0[2];
                 if (r0[1]) begin reset_req <= 1'b1; rst_cnt <= 5'd31; end
                 do_hello <= 1'b1;
                 valid <= 32'd0; open <= 1'b0;
             end
+            8'h84: if (ri == 8'd3) begin key_valid <= 1'b1; key <= r0; end
             8'h83: if (ri == 8'd4 && {r0, r1} >= 16'd8) begin new_div <= {r0, r1}; do_baud <= 1'b1; end
             8'h81: if (is_data && ri == 8'd132) begin
                 got <= got_n; timer <= 25'd0;
@@ -289,17 +304,22 @@ always @(posedge clk or negedge por_n) begin
             tx_i <= 8'd0; tcrc <= 16'hffff;
             if (do_hello) begin do_hello <= 1'b0; x_req <= 1'b1; fr <= F_HELLO; x_code <= 8'h90; x_len <= 8'd6; end
             else if (do_baud) begin do_baud <= 1'b0; x_req <= 1'b1; fr <= F_BAUD; x_code <= 8'h93; x_len <= 8'd4; end
-            else if (st == S_READ && !flow) begin tx_tag <= tag; x_req <= 1'b1; fr <= F_READ; x_code <= 8'h91; x_len <= 8'd8; end
-            else if (st == S_WRITE && !flow) begin x_req <= 1'b1; fr <= F_WRITE; x_code <= 8'h92; x_len <= 8'd136; end
+            else if (st == S_READ && !hold) begin tx_tag <= tag; x_req <= 1'b1; fr <= F_READ; x_code <= 8'h91; x_len <= 8'd8; end
+            else if (st == S_WRITE && !hold) begin x_req <= 1'b1; fr <= F_WRITE; x_code <= 8'h92; x_len <= 8'd136; end
         end
 
         // ---- speed ----
+        if (quiet) begin
+            quiet_t <= quiet_t + 25'd1;
+            if (good || quiet_t == RETRY) quiet <= 1'b0;
+        end
         if (switching && tx_idle) begin
             // the last stop bit is out
             div <= new_div; switching <= 1'b0; on_trial <= (new_div != DIV); trial <= 25'd0;
+            quiet <= 1'b1; quiet_t <= 25'd0;
         end else if (on_trial) begin
             trial <= trial + 25'd1;
-            if (trial == RETRY) begin div <= DIV; on_trial <= 1'b0; end
+            if (trial == RETRY) begin div <= DIV; on_trial <= 1'b0; quiet <= 1'b1; quiet_t <= 25'd0; end
         end
 
         // ---- machine reset, button ----
@@ -308,7 +328,7 @@ always @(posedge clk or negedge por_n) begin
             if (x_req && (fr == F_READ || fr == F_WRITE)) drop <= 1'b1;
         end
         off_s <= {off_s[1:0], off};
-        if (off_s[2]) begin attached <= 1'b0; valid <= 32'd0; open <= 1'b0; div <= DIV; on_trial <= 1'b0; st <= S_IDLE; if (x_req) drop <= 1'b1; end
+        if (off_s[2]) begin attached <= 1'b0; framed <= 1'b0; valid <= 32'd0; open <= 1'b0; div <= DIV; on_trial <= 1'b0; quiet <= 1'b0; st <= S_IDLE; if (x_req) drop <= 1'b1; end
     end
 end
 endmodule

@@ -19,6 +19,9 @@ Linux: your user needs access to the serial port (group dialout) and to USB
 
 These builds passed their automatic tests but were not tried with a board.
 
+If the board was found before and stops answering: unplug its USB cable and
+plug it in again. (Its USB chip can stop; the FPGA is not the cause.)
+
 NitrOS-9 is not included; see "Disk images" in the README of the project.
 
 Licence: GPL-3.0-or-later (LICENSES/GPL-3.0.txt), source at the address above.

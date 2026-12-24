@@ -23,7 +23,7 @@ Verified in simulation (Verilator, with models of the SDRAM and of an SD card in
 - 6809: NitrOS-9 Level 1 from a disk on the PC, without an SD card: boot, writing a file, damaged frames, the PC program killed and restarted, ICE commands at the same time; and `serial_disk.v` alone with random reads and writes on a bad line (`make testdisk`).
 - ICE: rs6809 `--fpga tcp:...` against the simulation: console, stop, step, breakpoint in hardware, NitrOS-9 process table (6809) — see `tests/ice_test.py`.
 
-Gowin EDA 1.9.11.03 Education, 6809 machine: 9,225 logic (45%), 2,514 registers (16%), 20 of 46 block RAMs, 32.9 MHz for the 32.4 MHz clock and 108 MHz for the 27 MHz pixel clock, no timing violations. cpu09p's registers change at most every second clock; `m6809/tn20k_6809.sdc` says so.
+Gowin EDA 1.9.11.03 Education, 6809 machine: 9,080 logic (44%), 2,550 registers (17%), 20 of 46 block RAMs, 36.8 MHz for the 32.4 MHz clock and 117 MHz for the 27 MHz pixel clock. Four endpoints are reported as violated, by 0.6 ns: the release of the HDMI serializers' reset, which happens once at the start. cpu09p's registers change at most every second clock; `m6809/tn20k_6809.sdc` says so.
 
 Earlier, open-source place and route without the HDMI console and the serial disk for the GW2AR-18C (`make check6809`; Yosys and nextpnr-himbaechel): 8,151 LUT4 (39%), 1,976 flip-flops (12%), 7 of 46 block RAMs, maximum 39.6 MHz for the 32.4 MHz clock. The 68000 machine needs sv2v for that check (Yosys cannot read fx68k); MiSTeryNano runs fx68k on this FPGA at 32 MHz with a whole Atari ST around it.
 

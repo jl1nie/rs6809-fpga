@@ -182,7 +182,7 @@ fn session(board: &mut Board, rx: &Receiver<Input>, typist: &mut Typist, mut clo
         while let Ok(i) = rx.try_recv() {
             match i {
                 Input::Keys(k) => board.type_text(&k)?,
-                Input::Ice(line) => board.raw(&line)?,
+                Input::Ice(line) => board.from_ice(&line)?,
                 Input::IceClient(c) => client = Some(c),
                 Input::Quit => return Ok(()),
             }

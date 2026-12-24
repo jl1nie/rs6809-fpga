@@ -196,7 +196,7 @@ impl Worker {
             }
             while let Ok(i) = self.ice_rx.try_recv() {
                 match i {
-                    Input::Ice(line) => board.raw(&line)?,
+                    Input::Ice(line) => board.from_ice(&line)?,
                     Input::IceClient(c) => client = Some(c),
                     Input::Keys(_) | Input::Quit => {}
                 }

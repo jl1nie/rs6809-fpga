@@ -19,6 +19,9 @@ First time
 3. "Add..." a NitrOS-9 image and press "Boot". The console also appears on
    HDMI.
 
+If the board was found before and stops answering: unplug its USB cable and
+plug it in again. (Its USB chip can stop; the FPGA is not the cause.)
+
 NitrOS-9 is not included, as it carries no explicit licence. See "Disk
 images" in the README of the project for how to get one.
 
