@@ -62,11 +62,11 @@ programmer_cli --device GW2AR-18C --cable-index 4 --location 433 --operation_ind
 
 ## SD カード
 
-6809：NitrOS-9 のイメージを LBA 0 から書く（rs6809 と同じイメージ。Level 1 はキットのもの、Level 2 は rs6809 で `python3 scripts/build-level2-disk.py` で作ったもの）。
+6809：NitrOS-9 のイメージを LBA 0 から書く（rs6809 と同じイメージ。Level 1 はキットのもの、Level 2 は rs6809 で `python3 scripts/build-level2-disk.py --tools` で作ったもの）。
 
 ```sh
 sudo dd if=../rs6809/artifacts/nitros9/multicomp09_sd.img of=/dev/sdX bs=1M conv=fsync     # Level 1
-sudo dd if=../rs6809/artifacts/level2/multicomp09-level2.img of=/dev/sdX bs=1M conv=fsync  # Level 2
+sudo dd if=../rs6809/artifacts/level2-tools/multicomp09-level2-tools.img of=/dev/sdX bs=1M conv=fsync  # Level 2
 ```
 
 どちらも同じ ROM から起動する（CamelForth で `NITROS9`）。
@@ -94,12 +94,21 @@ sudo dd if=sd68k.img of=/dev/sdX bs=1M conv=sparse,fsync
 
 ```sh
 cd host && cargo build --release
-./target/release/tn20k --disk ../../rs6809/artifacts/level2/multicomp09-level2.img
+./target/release/tn20k --disk ../../rs6809/artifacts/level2-tools/multicomp09-level2-tools.img
 ```
 
 ボードを探してリセットし、CamelForth のプロンプトで `NITROS9` を打ち（S2 のあとも同じ）、イメージを SD カードの代わりに見せる。既定は 921600 ボー。ゲストからは同じ SD 制御に見えるので、ROM もドライバもイメージもそのまま使える。書き込みはイメージに残る（`--discard` なら残さない）。壊れた転送や欠けた転送はやり直す。プログラムが止まると、機械は次のディスクアクセスで待ち、再び起動すると続く（`--no-reset`）。S1 で SD カードと 115200 ボーに戻る。ICE はこのプログラムにつなぐ：`rs6809 --fpga tcp:127.0.0.1:6820 --ice`。プロトコルは `common/serial_disk.v` に書いてある。
 
-Level 2 のディスクに入っているコマンドは少ない（`echo`、`mfree`、`del`、`basic09` など）。キットの Level 1 のイメージには `dir`、`list`、`copy`、`free` もある。
+ディスクは、rs6809 で `python3 scripts/build-level2-disk.py --tools` を実行して作る Level 2 のものを使う。BASIC09、Microware C、行エディタの `edit`、`dir`、`list`、`copy`、`makdir`、`free` などが入っている（`basic09`、`cc1`、`edit` と、これらの大半は実機で確認）。起動時に日時を聞かれるが、`tn20k` が PC の時計で答える（`--no-clock` で答えない）。`--tools` を付けないディスクのコマンドはごく少ない。`edit` の例（行の先頭に空白を置くと、その行を追加する）：
+
+```text
+OS9:edit /dd/memo
+E: first line
+E:^
+E:l*
+E:c/first/FIRST/
+E:q
+```
 
 ### ウィンドウ版：`tn20k-gui`
 
@@ -118,10 +127,10 @@ Level 2 のディスクに入っているコマンドは少ない（`echo`、`mf
 NitrOS-9 の BASIC09 で、マンデルブロ集合を文字で描く。PC の端末と、HDMI のアンバーの画面の両方に出る。起動、BASIC09 の開始、プログラムの打ち込み、実行まで `tn20k` に任せられる。実機で約 36 秒：
 
 ```sh
-tn20k --disk multicomp09-level2.img --discard --script examples/mandelbrot.tsv --until Ready
+tn20k --disk multicomp09-level2-tools.img --discard --script examples/mandelbrot.tsv --until Ready
 ```
 
-`--discard` を付けるとディスクイメージは変わらない。自分で打つときは `--script` を付けずに `tn20k --disk multicomp09-level2.img` で起動し、`OS9:` が出たら次のように入力する（BASIC09 のプロンプトは `B:`、エディタは `E:`）：
+`--discard` を付けるとディスクイメージは変わらない。自分で打つときは `--script` を付けずに `tn20k --disk multicomp09-level2-tools.img` で起動し、`OS9:` が出たら次のように入力する（BASIC09 のプロンプトは `B:`、エディタは `E:`）：
 
 ```text
 OS9:basic09

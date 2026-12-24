@@ -8,7 +8,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use tn20k::board::{Board, Port};
 use tn20k::image::Image;
-use tn20k::link::{find_port, ice_door, Input, Typist};
+use tn20k::link::{find_port, ice_door, Clock, Input, Typist};
 
 pub enum Cmd {
     Start(Start),
@@ -103,30 +103,6 @@ impl Drop for Engine {
     }
 }
 
-/// Answers the guest's question for the time once after each boot.
-struct Clock {
-    armed: bool,
-    seen: Vec<u8>,
-}
-
-impl Clock {
-    fn watch(&mut self, text: &[u8]) -> bool {
-        self.seen.extend_from_slice(text);
-        let find = |s: &[u8], w: &[u8]| s.windows(w.len()).position(|x| x == w);
-        if let Some(i) = find(&self.seen, b"CamelForth") {
-            self.armed = true;
-            self.seen.drain(..i + 10);
-        }
-        let ask = find(&self.seen, b"Time ?").is_some();
-        if ask {
-            self.seen.clear();
-        }
-        let n = self.seen.len().saturating_sub(16);
-        self.seen.drain(..n);
-        ask && std::mem::take(&mut self.armed)
-    }
-}
-
 struct Worker {
     rx: Receiver<Cmd>,
     ice_rx: Receiver<Input>,
@@ -190,15 +166,15 @@ impl Worker {
 
     fn serve(&self, board: &mut Board, o: &Start) -> io::Result<bool> {
         let mut typist = Typist::new("NITROS9", Default::default(), None);
-        let mut clock = Clock { armed: false, seen: Vec::new() };
+        let mut clock = Clock::default();
         let mut client: Option<TcpStream> = None;
         let mut counts = (0, 0);
         loop {
             board.pump()?;
             let text = std::mem::take(&mut board.console);
             typist.watch(&text);
-            if clock.watch(&text) && o.set_clock {
-                typist.line(chrono::Local::now().format("%Y/%m/%d %H:%M:%S").to_string().as_bytes());
+            if let Some(now) = clock.watch(&text).filter(|_| o.set_clock) {
+                typist.line(now.as_bytes());
             }
             let now = board.image.as_ref().map_or((0, 0), |i| (i.reads, i.writes));
             if !text.is_empty() || now != counts {
@@ -274,15 +250,6 @@ pub fn code(c: Option<char>) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn clock_is_set_once_after_a_boot() {
-        let mut c = Clock { armed: false, seen: Vec::new() };
-        assert!(!c.watch(b"Time ?"));
-        assert!(!c.watch(b"6809 Camel") && !c.watch(b"Forth v1.1\r\n ... Ti"));
-        assert!(c.watch(b"me ? "));
-        assert!(!c.watch(b"Time ? "));
-    }
 
     #[test]
     fn upper_half_goes_through_the_terminal() {

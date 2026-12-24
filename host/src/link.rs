@@ -151,3 +151,47 @@ pub fn load_script(path: &str) -> io::Result<VecDeque<(Vec<u8>, Vec<u8>)>> {
 pub fn ports() -> Vec<String> {
     serialport::available_ports().map(|v| v.into_iter().map(|p| p.port_name).collect()).unwrap_or_default()
 }
+
+/// Answers the guest's question for the time once after each boot.
+#[derive(Default)]
+pub struct Clock {
+    armed: bool,
+    seen: Vec<u8>,
+}
+
+impl Clock {
+    /// The answer, when the question has come.
+    pub fn watch(&mut self, text: &[u8]) -> Option<String> {
+        self.asked(text).then(|| chrono::Local::now().format("%Y/%m/%d %H:%M:%S").to_string())
+    }
+
+    fn asked(&mut self, text: &[u8]) -> bool {
+        self.seen.extend_from_slice(text);
+        let find = |s: &[u8], w: &[u8]| s.windows(w.len()).position(|x| x == w);
+        if let Some(i) = find(&self.seen, b"CamelForth") {
+            self.armed = true;
+            self.seen.drain(..i + 10);
+        }
+        let ask = find(&self.seen, b"Time ?").is_some();
+        if ask {
+            self.seen.clear();
+        }
+        let n = self.seen.len().saturating_sub(16);
+        self.seen.drain(..n);
+        ask && std::mem::take(&mut self.armed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clock_is_set_once_after_a_boot() {
+        let mut c = Clock::default();
+        assert!(!c.asked(b"Time ?"));
+        assert!(!c.asked(b"6809 Camel") && !c.asked(b"Forth v1.1\r\n ... Ti"));
+        assert!(c.asked(b"me ? "));
+        assert!(!c.asked(b"Time ? "));
+    }
+}

@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use tn20k::board::{Board, Port, BASE_BAUD};
 use tn20k::image::Image;
-use tn20k::link::{find_port, ice_door, load_script, Input, Typist};
+use tn20k::link::{find_port, ice_door, load_script, Clock, Input, Typist};
 
 const HELP: &str = "\
 tn20k - console, disk and ICE door over the Tang Nano 20K's USB serial port
@@ -33,6 +33,7 @@ rs6809's ICE can be used at the same time:
   -b, --baud N       line speed with --disk (default 921600)
       --boot TEXT    typed at the CamelForth prompt (default NITROS9; \"\": nothing)
       --no-reset     do not reset the machine at the start
+      --no-clock     do not answer \"Time ?\" after a boot with the PC's time
       --ice-port N   TCP port for the ICE (default 6820; 0: none)
       --script FILE  type from a file: lines \"wait for<TAB>send\"; no keyboard
       --until TEXT   after the script, end when the console shows TEXT
@@ -52,6 +53,7 @@ struct Options {
     baud: Option<u32>,
     boot: Option<String>,
     no_reset: bool,
+    no_clock: bool,
     ice_port: Option<u16>,
     script: Option<String>,
     until: Option<String>,
@@ -70,6 +72,7 @@ fn options() -> Result<Options, String> {
             "-b" | "--baud" => o.baud = Some(value()?.parse().ok().filter(|b| *b >= 1200).ok_or("--baud: a number from 1200")?),
             "--boot" => o.boot = Some(value()?),
             "--no-reset" => o.no_reset = true,
+            "--no-clock" => o.no_clock = true,
             "--ice-port" => o.ice_port = Some(value()?.parse().map_err(|_| "--ice-port: a TCP port")?),
             "--script" => o.script = Some(value()?),
             "--until" => o.until = Some(value()?),
@@ -147,7 +150,7 @@ impl Drop for RawMode {
     }
 }
 
-fn session(board: &mut Board, rx: &Receiver<Input>, typist: &mut Typist) -> io::Result<()> {
+fn session(board: &mut Board, rx: &Receiver<Input>, typist: &mut Typist, mut clock: Option<Clock>) -> io::Result<()> {
     let mut client: Option<TcpStream> = None;
     loop {
         board.pump()?;
@@ -156,6 +159,9 @@ fn session(board: &mut Board, rx: &Receiver<Input>, typist: &mut Typist) -> io::
             show(&text)?;
         }
         typist.watch(&text);
+        if let Some(now) = clock.as_mut().and_then(|c| c.watch(&text)) {
+            typist.line(now.as_bytes());
+        }
         let raw = std::mem::take(&mut board.ice);
         if let Some(c) = &mut client {
             if !raw.is_empty() && c.write_all(&raw).is_err() {
@@ -223,6 +229,9 @@ fn run() -> Result<(), String> {
     eprintln!("[{note}; Ctrl-] quits]");
 
     let boot = o.boot.unwrap_or(if o.disk.is_some() { "NITROS9".into() } else { String::new() });
+    // a script may have its own answer
+    let own = script.iter().any(|s| s.0.starts_with(b"Time ?"));
+    let clock = (o.disk.is_some() && !o.no_clock && !own).then(Clock::default);
     let mut typist = Typist::new(&boot, script, o.until);
     let raw = if o.script.is_none() {
         crossterm::terminal::enable_raw_mode().map_err(|e| format!("keyboard: {e}"))?;
@@ -231,7 +240,7 @@ fn run() -> Result<(), String> {
     } else {
         None
     };
-    let end = session(&mut board, &rx, &mut typist).and_then(|()| board.leave());
+    let end = session(&mut board, &rx, &mut typist, clock).and_then(|()| board.leave());
     drop(raw);
     if let Some(i) = &board.image {
         eprintln!("\n[{} sectors read, {} written]", i.reads, i.writes);

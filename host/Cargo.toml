@@ -15,10 +15,10 @@ path = "src/gui.rs"
 required-features = ["gui"]
 
 [features]
-gui = ["dep:chrono", "dep:eframe", "dep:rfd", "dep:vt100"]
+gui = ["dep:eframe", "dep:rfd", "dep:vt100"]
 
 [dependencies]
-chrono = { version = "0.4", optional = true, default-features = false, features = ["clock"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 crossterm = "0.28"
 eframe = { version = "0.38", optional = true, default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11"] }
 rfd = { version = "0.18", optional = true }

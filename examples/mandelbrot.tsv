@@ -1,5 +1,5 @@
 # A Mandelbrot set in characters, typed into BASIC09 by tn20k --script:
-#   tn20k --disk multicomp09-level2.img --discard --script examples/mandelbrot.tsv --until Ready
+#   tn20k --disk multicomp09-level2-tools.img --discard --script examples/mandelbrot.tsv --until Ready
 # Each line: wait for<TAB>type. 79 x 23 characters, to fit the 80x25 screen.
 OS9:	basic09
 B:	e mandel

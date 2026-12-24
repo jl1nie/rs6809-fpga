@@ -75,11 +75,11 @@ programmer_cli --device GW2AR-18C --cable-index 4 --location 433 --operation_ind
 
 ## SD cards
 
-6809: write the NitrOS-9 image from sector 0, as rs6809 uses it (Level 1 from the kit, or the Level 2 disk built in rs6809 with `python3 scripts/build-level2-disk.py`):
+6809: write the NitrOS-9 image from sector 0, as rs6809 uses it (Level 1 from the kit, or the Level 2 disk built in rs6809 with `python3 scripts/build-level2-disk.py --tools`):
 
 ```sh
 sudo dd if=../rs6809/artifacts/nitros9/multicomp09_sd.img of=/dev/sdX bs=1M conv=fsync     # Level 1
-sudo dd if=../rs6809/artifacts/level2/multicomp09-level2.img of=/dev/sdX bs=1M conv=fsync  # Level 2
+sudo dd if=../rs6809/artifacts/level2-tools/multicomp09-level2-tools.img of=/dev/sdX bs=1M conv=fsync  # Level 2
 ```
 
 Both boot from the same ROM: type `NITROS9` at CamelForth.
@@ -107,12 +107,21 @@ Disk writes go to the card. Keep a copy of the images to write back.
 
 ```sh
 cd host && cargo build --release
-./target/release/tn20k --disk ../../rs6809/artifacts/level2/multicomp09-level2.img
+./target/release/tn20k --disk ../../rs6809/artifacts/level2-tools/multicomp09-level2-tools.img
 ```
 
 It finds the board, resets it, types `NITROS9` at the CamelForth prompt (also after S2) and serves the image in place of the SD card, 921600 baud by default. The guest sees the same SD controller, so ROM, drivers and images are unchanged. Writes go to the image (`--discard`: they do not). Damaged or lost transfers are repeated; if the program stops, the machine waits at its next disk access until it runs again (`--no-reset`). S1 returns to the SD card and 115200 baud. The ICE connects to the program: `rs6809 --fpga tcp:127.0.0.1:6820 --ice`. The protocol is described in `common/serial_disk.v`.
 
-The Level 2 disk has only a few commands (`echo`, `mfree`, `del`, `basic09`...); the Level 1 image of the kit also has `dir`, `list`, `copy` and `free`.
+Use the Level 2 disk made in rs6809 with `python3 scripts/build-level2-disk.py --tools`: BASIC09, Microware C, the line editor `edit`, and `dir`, `list`, `copy`, `makdir`, `free` and others; `basic09`, `cc1`, `edit` and most of these were tried on the board. It asks for the time at boot, which `tn20k` answers from the PC's clock (`--no-clock`: it does not). Without `--tools` the disk has only a few commands. A short session with `edit` (a space before a line adds it):
+
+```text
+OS9:edit /dd/memo
+E: first line
+E:^
+E:l*
+E:c/first/FIRST/
+E:q
+```
 
 ### The window: `tn20k-gui`
 
@@ -131,10 +140,10 @@ Keys go to NitrOS-9 as they are: Ctrl-E stops a program (Ctrl-C too, but BASIC09
 BASIC09 on NitrOS-9 draws a Mandelbrot set in characters, on the PC's terminal and in amber on HDMI. `tn20k` can do all of it: boot, start BASIC09, type the program in and run it. About 36 seconds on the board:
 
 ```sh
-tn20k --disk multicomp09-level2.img --discard --script examples/mandelbrot.tsv --until Ready
+tn20k --disk multicomp09-level2-tools.img --discard --script examples/mandelbrot.tsv --until Ready
 ```
 
-`--discard` leaves the disk image as it is. Without `--script` you type it yourself: start `tn20k --disk multicomp09-level2.img`, wait for `OS9:`, and enter (BASIC09 prompts with `B:`, its editor with `E:`):
+`--discard` leaves the disk image as it is. Without `--script` you type it yourself: start `tn20k --disk multicomp09-level2-tools.img`, wait for `OS9:`, and enter (BASIC09 prompts with `B:`, its editor with `E:`):
 
 ```text
 OS9:basic09
