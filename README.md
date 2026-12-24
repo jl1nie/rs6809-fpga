@@ -27,7 +27,13 @@ Gowin EDA 1.9.11.03 Education, 6809 machine: 8,664 logic (42%), 2,394 registers 
 
 Earlier, open-source place and route without the HDMI console and the serial disk for the GW2AR-18C (`make check6809`; Yosys and nextpnr-himbaechel): 8,151 LUT4 (39%), 1,976 flip-flops (12%), 7 of 46 block RAMs, maximum 39.6 MHz for the 32.4 MHz clock. The 68000 machine needs sv2v for that check (Yosys cannot read fx68k); MiSTeryNano runs fx68k on this FPGA at 32 MHz with a whole Atari ST around it.
 
-Not yet run on the board: the bitstreams build with Gowin EDA, but nothing has been tried on a Tang Nano 20K. Expect to check the SDRAM read timing, the BL616 serial pins (69 out, 70 in) and its behaviour at 921600 baud first (see "First run on the board").
+On a Tang Nano 20K (December 24, 2026; the 6809 bitstream loaded into SRAM, no SD card, disk on a Windows PC):
+
+- NitrOS-9 Level 2 boots over the USB serial port; `mfree` shows 952k. From starting `tn20k` to that output: 4.2 s at 921600 baud, 10.6 s at 115200.
+- NitrOS-9 Level 1: a file written with `echo` and a copy of `basic09` (23 KB) are intact after a reset, the copy byte for byte.
+- The console appears in amber on HDMI.
+
+Not yet tried on the board: the SD card, the ICE, starting from flash, and the 68000 machine.
 
 ## Layout
 
@@ -55,6 +61,13 @@ make rom68k
 gw_sh m68k/build.tcl           # impl/pnr/rs6809fpga_68k.fs
 
 openFPGALoader -b tangnano20k impl/pnr/rs6809fpga_6809.fs        # SRAM (or -f for flash)
+```
+
+With Gowin's `programmer_cli` on Windows, name the JTAG side of the board's USB port: `--scan-cables` lists two locations, and the tool hangs on the UART's (433 was JTAG and 434 the UART here):
+
+```sh
+programmer_cli --device GW2AR-18C --cable-index 4 --location 433 --operation_index 0                      # must show ID 0x0000081B
+programmer_cli --device GW2AR-18C --cable-index 4 --location 433 --operation_index 2 --fsFile FILE.fs     # SRAM
 ```
 
 `make check6809` / `make check68k` synthesize and place both designs with the open-source tools (Yosys, nextpnr-himbaechel) to see the resources and timing without Gowin EDA.
@@ -97,6 +110,8 @@ cd host && cargo build --release
 ```
 
 It finds the board, resets it, types `NITROS9` at the CamelForth prompt (also after S2) and serves the image in place of the SD card, 921600 baud by default. The guest sees the same SD controller, so ROM, drivers and images are unchanged. Writes go to the image (`--discard`: they do not). Damaged or lost transfers are repeated; if the program stops, the machine waits at its next disk access until it runs again (`--no-reset`). S1 returns to the SD card and 115200 baud. The ICE connects to the program: `rs6809 --fpga tcp:127.0.0.1:6820 --ice`. The protocol is described in `common/serial_disk.v`.
+
+The Level 2 disk has only a few commands (`echo`, `mfree`, `del`, `basic09`...); the Level 1 image of the kit also has `dir`, `list`, `copy` and `free`.
 
 ### Terminal, buttons and LEDs
 
@@ -148,7 +163,7 @@ The simulated UART runs at 1 Mbaud (32 clocks per bit) and the 68000 boot ROM ha
 
 ### First run on the board
 
-1. Program the 6809 bitstream with no card: CamelForth must print its banner on the USB serial port and on HDMI (check the pins and the BL616 firmware if not).
+1. Program the 6809 bitstream with no card, and start `tn20k` with a disk image or a terminal program: CamelForth must print its banner on the USB serial port and on HDMI (check the pins and the BL616 firmware if not).
 2. Insert the NitrOS-9 card, type `NITROS9`. If reads fail or data is wrong, look at the SDRAM read capture (`common/sdram.v`, phase 2 of `S_WAIT`) first.
 3. Connect the ICE: `rs6809 --fpga /dev/ttyUSB1 --ice`.
 

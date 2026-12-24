@@ -27,7 +27,13 @@ Gowin EDA 1.9.11.03 Education での 6809 の機械：ロジック 8,664（42%�
 
 HDMI コンソールとシリアルのディスクを入れる前に、6809 の機械を GW2AR-18C にオープンソースのツールで配置配線した結果（`make check6809`。Yosys と nextpnr-himbaechel）：LUT4 8,151（39%）、FF 1,976（12%）、BSRAM 46 個中 7 個、32.4MHz のクロックに対し最大 39.6MHz。68000 の機械のこの確認には sv2v が要る（Yosys は fx68k を読めない）。MiSTeryNano はこの FPGA で Atari ST 一式と一緒に fx68k を 32MHz で動かしている。
 
-実機ではまだ動かしていない：ビットストリームは Gowin EDA で作れるが、Tang Nano 20K では試していない。最初に確かめるのは SDRAM の読み出しタイミング、BL616 のシリアルのピン（出力 69、入力 70）と 921600 ボーでの動作（「実機での最初の確認」）。
+Tang Nano 20K の実機（2026 年 12 月 24 日。6809 のビットストリームを SRAM に書き、SD カードなし、ディスクは Windows の PC 上）：
+
+- USB シリアル経由で NitrOS-9 Level 2 が起動し、`mfree` は 952k。`tn20k` の起動からこの表示まで、921600 ボーで 4.2 秒、115200 ボーで 10.6 秒。
+- NitrOS-9 Level 1 で、`echo` で書いたファイルと `basic09`（23KB）の複製がリセット後も正しく残る（複製は全バイト一致）。
+- HDMI にコンソールがアンバーで出る。
+
+実機で未確認：SD カード、ICE、フラッシュからの起動、68000 の機械。
 
 ## ビルド
 
@@ -43,6 +49,13 @@ make rom68k
 gw_sh m68k/build.tcl           # impl/pnr/rs6809fpga_68k.fs
 
 openFPGALoader -b tangnano20k impl/pnr/rs6809fpga_6809.fs        # SRAM へ（-f でフラッシュ）
+```
+
+Windows の Gowin `programmer_cli` では、ボードの USB のうち JTAG 側を指定する。`--scan-cables` に 2 つの location が出て、UART 側を選ぶとツールが止まったままになる（手元では 433 が JTAG、434 が UART）：
+
+```sh
+programmer_cli --device GW2AR-18C --cable-index 4 --location 433 --operation_index 0                      # ID 0x0000081B が出ること
+programmer_cli --device GW2AR-18C --cable-index 4 --location 433 --operation_index 2 --fsFile FILE.fs     # SRAM
 ```
 
 `make check6809`／`make check68k` はオープンソースのツール（Yosys、nextpnr-himbaechel）で合成と配置配線をして、Gowin EDA なしで資源とタイミングを見る。
@@ -85,6 +98,8 @@ cd host && cargo build --release
 ```
 
 ボードを探してリセットし、CamelForth のプロンプトで `NITROS9` を打ち（S2 のあとも同じ）、イメージを SD カードの代わりに見せる。既定は 921600 ボー。ゲストからは同じ SD 制御に見えるので、ROM もドライバもイメージもそのまま使える。書き込みはイメージに残る（`--discard` なら残さない）。壊れた転送や欠けた転送はやり直す。プログラムが止まると、機械は次のディスクアクセスで待ち、再び起動すると続く（`--no-reset`）。S1 で SD カードと 115200 ボーに戻る。ICE はこのプログラムにつなぐ：`rs6809 --fpga tcp:127.0.0.1:6820 --ice`。プロトコルは `common/serial_disk.v` に書いてある。
+
+Level 2 のディスクに入っているコマンドは少ない（`echo`、`mfree`、`del`、`basic09` など）。キットの Level 1 のイメージには `dir`、`list`、`copy`、`free` もある。
 
 ### 端末、ボタン、LED
 
@@ -133,7 +148,7 @@ cd sim/build
 
 ### 実機での最初の確認
 
-1. カードなしで 6809 のビットストリームを書き、USB シリアルと HDMI に CamelForth の表示が出ること（出なければピンと BL616 のファームウェア）。
+1. カードなしで 6809 のビットストリームを書き、`tn20k` をディスクイメージ付きで起動するか端末ソフトをつなぎ、USB シリアルと HDMI に CamelForth の表示が出ること（出なければピンと BL616 のファームウェア）。
 2. NitrOS-9 のカードを入れて `NITROS9`。読めない、データがおかしいときは、まず SDRAM の読み込みタイミング（`common/sdram.v` の `S_WAIT` の phase 2）。
 3. ICE をつなぐ：`rs6809 --fpga /dev/ttyUSB1 --ice`。
 
