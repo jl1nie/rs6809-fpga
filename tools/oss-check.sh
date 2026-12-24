@@ -39,7 +39,10 @@ case $M in
 esac
 cd "$OUT"
 yowasp-yosys -q -l yosys.log -p "read_verilog $SRC $COMMON; synth_gowin -top tn20k_top -json top.json; tee -q -o stat.txt stat"
+# Gowin EDA takes a differential pair as one line, "x_p" 33,34; nextpnr wants
+# a line for each pin.
+sed 's/^IO_LOC "\(.*\)_p\(.*\)" \([0-9]*\),\([0-9]*\);/IO_LOC "\1_p\2" \3;\nIO_LOC "\1_n\2" \4;/' "$R/$CST" > pins.cst
 yowasp-nextpnr-himbaechel-gowin --json top.json --write pnr.json --device GW2AR-LV18QN88C8/I7 \
-	--vopt family=GW2A-18C --vopt cst="$R/$CST" --freq 32.4 > pnr.log 2>&1 || true
+	--vopt family=GW2A-18C --vopt cst=pins.cst --freq 32.4 > pnr.log 2>&1 || true
 grep -A30 "Device utilisation" pnr.log | head -40
 grep "Max frequency" pnr.log | tail -3
