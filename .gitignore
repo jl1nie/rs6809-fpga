@@ -8,3 +8,4 @@ m68k/rom/*.elf
 m68k/rom/*.bin
 *.img
 __pycache__/
+host/target/

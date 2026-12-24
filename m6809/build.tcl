@@ -10,15 +10,20 @@ add_file m6809/cpu09p_dbg.vhd
 add_file common/sdram.v
 add_file common/uart.v
 add_file common/dbg_link.v
+add_file common/serial_disk.v
 add_file common/sd_rw.v
 add_file common/sdcmd_ctrl.v
 add_file common/sd_sector.v
 add_file common/pll_32m.v
+add_file common/pll_135m.v
+add_file common/hdmi_out.v
+add_file common/tmds_encoder.v
+add_file common/term80x25.v
 add_file common/tn20k.cst
-add_file common/tn20k.sdc
+add_file m6809/tn20k_6809.sdc
 set_option -synthesis_tool gowinsynthesis
 set_option -output_base_name rs6809fpga_6809
-set_option -verilog_std v2001
+set_option -verilog_std sysv2017
 set_option -vhdl_std vhd2008
 set_option -top_module tn20k_top
 set_option -use_mspi_as_gpio 1

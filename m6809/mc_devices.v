@@ -138,6 +138,8 @@ endmodule
 // $FFDA-$FFDC LBA) ----------------
 // Status: $90 card not ready, $80 idle, $A0 reading from the card (busy),
 // $E0 a byte to read, $A0 a byte may be written, $20 writing to the card.
+// The sectors come from the SD card or, once the PC says so (attached),
+// from the PC over the serial port (serial_disk.v); the guest cannot tell.
 module mc_sd #(parameter SIMULATE = 0, parameter [31:0] LBA_BASE = 32'd0) (
     input            clk,
     input            rst_n,
@@ -147,6 +149,17 @@ module mc_sd #(parameter SIMULATE = 0, parameter [31:0] LBA_BASE = 32'd0) (
     input      [7:0] wdata,
     output reg [7:0] rdata,
     output     [2:0] state_q,
+
+    // serial_disk
+    input            attached,
+    output           h_rd_start,
+    output           h_wr_start,
+    output    [31:0] h_lba,
+    input            h_busy,
+    output     [8:0] h_baddr,
+    output           h_bwe,
+    output     [7:0] h_bwdata,
+    input      [7:0] h_brdata,
 
     output           sdclk,
 `ifdef VERILATOR
@@ -165,14 +178,25 @@ assign state_q = st;
 reg [22:0] lba;
 reg [8:0]  idx;
 reg        start_rd, start_wr, started;
-wire       busy, card_ready;
-wire [7:0] bq;
+wire       c_busy, c_ready;
+wire [7:0] c_bq;
+reg        host;                       // this transfer is the PC's
+wire       busy = host ? h_busy : c_busy;
+wire       card_ready = host || c_ready;
+wire [7:0] bq = host ? h_brdata : c_bq;
+wire       bwe = we && reg_ == 3'd0 && st == WRITE;
+assign h_rd_start = start_rd && host;
+assign h_wr_start = start_wr && host;
+assign h_lba = LBA_BASE + {9'd0, lba};
+assign h_baddr = idx;
+assign h_bwe = bwe && host;
+assign h_bwdata = wdata;
 
 sd_sector #(.SIMULATE(SIMULATE)) sec (
     .clk(clk), .rst_n(rst_n),
-    .rd_start(start_rd), .wr_start(start_wr), .lba(LBA_BASE + {9'd0, lba}),
-    .busy(busy), .card_ready(card_ready),
-    .baddr(idx), .bwe(we && reg_ == 3'd0 && st == WRITE), .bwdata(wdata), .brdata(bq),
+    .rd_start(start_rd && !host), .wr_start(start_wr && !host), .lba(LBA_BASE + {9'd0, lba}),
+    .busy(c_busy), .card_ready(c_ready),
+    .baddr(idx), .bwe(bwe && !host), .bwdata(wdata), .brdata(c_bq),
     .sdclk(sdclk), .sdcmd(sdcmd), .sddat(sddat)
 `ifdef VERILATOR
     , .sdcmd_in(sdcmd_in), .sddat_in(sddat_in)
@@ -190,9 +214,10 @@ end
 
 always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-        st <= IDLE; lba <= 23'd0; idx <= 9'd0; start_rd <= 1'b0; start_wr <= 1'b0; started <= 1'b0;
+        st <= IDLE; lba <= 23'd0; idx <= 9'd0; start_rd <= 1'b0; start_wr <= 1'b0; started <= 1'b0; host <= 1'b0;
     end else begin
         start_rd <= 1'b0; start_wr <= 1'b0;
+        if (st == IDLE && !(we && reg_ == 3'd1)) host <= attached;
         case (st)
         IDLE: if (we && reg_ == 3'd1 && card_ready && !busy) begin
             idx <= 9'd0;

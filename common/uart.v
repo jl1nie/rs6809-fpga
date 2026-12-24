@@ -1,7 +1,8 @@
 // uart.v - 8N1 UART receiver and transmitter.
 // GPL-3.0-or-later.
-module uart_rx #(parameter DIV = 278) (   // clocks per bit (32 MHz / 115200)
+module uart_rx_div (
     input            clk,
+    input     [15:0] div,                 // clocks per bit
     input            rst_n,
     input            rx,
     output reg       valid,               // one cycle
@@ -20,10 +21,10 @@ always @(posedge clk or negedge rst_n) begin
     end else begin
         valid <= 1'b0;
         if (!busy) begin
-            if (!r) begin busy <= 1'b1; cnt <= DIV / 2; bitn <= 4'd0; end
+            if (!r) begin busy <= 1'b1; cnt <= div >> 1; bitn <= 4'd0; end
         end else if (cnt != 0) cnt <= cnt - 16'd1;
         else begin
-            cnt <= DIV - 1;
+            cnt <= div - 16'd1;
             bitn <= bitn + 4'd1;
             if (bitn == 4'd0) begin
                 if (r) busy <= 1'b0;          // false start bit
@@ -37,8 +38,9 @@ always @(posedge clk or negedge rst_n) begin
 end
 endmodule
 
-module uart_tx #(parameter DIV = 278) (
+module uart_tx_div (
     input       clk,
+    input [15:0] div,
     input       rst_n,
     input       start,                     // with data, when !busy
     input [7:0] data,
@@ -61,7 +63,7 @@ always @(posedge clk or negedge rst_n) begin
         end
     end else if (cnt != 0) cnt <= cnt - 16'd1;
     else begin
-        cnt <= DIV - 1;
+        cnt <= div - 16'd1;
         if (bitn == 4'd10) run <= 1'b0;
         else begin
             tx <= sh[0];
@@ -70,6 +72,30 @@ always @(posedge clk or negedge rst_n) begin
         end
     end
 end
+endmodule
+
+// The same with a fixed divider.
+module uart_rx #(parameter DIV = 278) (   // clocks per bit (32 MHz / 115200)
+    input        clk,
+    input        rst_n,
+    input        rx,
+    output       valid,
+    output [7:0] data
+);
+localparam [15:0] D = DIV;
+uart_rx_div u (.clk(clk), .div(D), .rst_n(rst_n), .rx(rx), .valid(valid), .data(data));
+endmodule
+
+module uart_tx #(parameter DIV = 278) (
+    input       clk,
+    input       rst_n,
+    input       start,
+    input [7:0] data,
+    output      busy,
+    output      tx
+);
+localparam [15:0] D = DIV;
+uart_tx_div u (.clk(clk), .div(D), .rst_n(rst_n), .start(start), .data(data), .busy(busy), .tx(tx));
 endmodule
 
 // A small synchronous FIFO.

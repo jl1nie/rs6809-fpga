@@ -6,7 +6,7 @@
 
 | 機械 | CPU | メモリ | 装置 | ソフト |
 |---|---|---|---|---|
-| Multicomp09 互換 | cpu09p（6809、デバッグ用ポート付き） | ブート ROM 8KB、Multicomp MMU の先に SDRAM の RAM 1MB | 6850 ACIA（コンソール）、SD 制御、50Hz タイマー | SD カードから NitrOS-9 Level 1 と Level 2（1MB） |
+| Multicomp09 互換 | cpu09p（6809、デバッグ用ポート付き） | ブート ROM 8KB、Multicomp MMU の先に SDRAM の RAM 1MB | 6850 ACIA（コンソール：USB シリアルと HDMI の 80x25 アンバー文字画面）、SD 制御、50Hz タイマー | SD カードから NitrOS-9 Level 1 と Level 2（1MB） |
 | Tiny68K 互換 | fx68k（68000）、8MHz | SDRAM の RAM 8MB、ブート ROM `$FF0000` | MC68681 DUART（コンソール、GPIO に 2 本目）、SD カード上の IDE レジスタ | FUZIX 0.5（8MB 用に作ったカーネル）、CP/M-68K 1.3 |
 
 rs6809 の機械モデル（`src/machine.rs`、`src/m68k/tiny68k.rs`）が仕様で、ハードウェアがそれに合わせる。計画は [docs/PLAN.md](../PLAN.md)、レジスタ表は [spec-6809.md](../spec-6809.md)、[spec-68k.md](../spec-68k.md)（英語）。
@@ -19,11 +19,15 @@ rs6809 の機械モデル（`src/machine.rs`、`src/m68k/tiny68k.rs`）が仕様
 - 6809：rs6809 の Level 2 ディスク（`scripts/build-level2-disk.py`）から NitrOS-9 Level 2 → `mfree` が `$FFFFF`、空き 952k（rs6809 の `--ram-kb 1024` と同じ）。ゲスト上の Microware C で `cc1 hello.c` をコンパイルし、実行すると `Hello from C: 42`（`make test6809l2`）。
 - 68000：ブート ROM → 8MB 用に作った FUZIX 0.5 カーネル（`8192KiB total RAM, 8094KiB available to processes`）→ `login: root` でシェル。スロット 1 から CP/M-68K 1.3 → `A>`、`DIR`。
 - 68000：DUART チャンネル B の FUZIX 2 端末目（`/dev/tty2`）で `login: root`、`ps` がシェルを `tty2` に表示（`make test68k-tty2`）。
+- 6809：HDMI の映像。シミュレーションの 720x480 のフレームから読み取った文字が、起動、BASIC09、`mfree` の画面になる。端末は無作為に作った ANSI の列に対して pyte と同じ画面になる（映像は TMDS のシンボルから復号。`make testterm`）。
+- 6809：SD カードなしで、PC 上のディスクから NitrOS-9 Level 1。起動、ファイルの書き込み、壊れたフレーム、PC 側プログラムの強制終了と再開、同時の ICE コマンド（`make testdisk`）。
 - ICE：rs6809 の `--fpga tcp:...` をシミュレーションにつなぎ、コンソール、停止、ステップ、ハードウェアのブレークポイント、NitrOS-9 のプロセス表（`tests/ice_test.py`）。
 
-6809 の機械を GW2AR-18C にオープンソースのツールで配置配線した結果（`make check6809`。Yosys と nextpnr-himbaechel）：LUT4 8,151（39%）、FF 1,976（12%）、BSRAM 46 個中 7 個、32.4MHz のクロックに対し最大 39.6MHz。68000 の機械のこの確認には sv2v が要る（Yosys は fx68k を読めない）。MiSTeryNano はこの FPGA で Atari ST 一式と一緒に fx68k を 32MHz で動かしている。
+Gowin EDA 1.9.11.03 Education での 6809 の機械：ロジック 8,664（42%）、レジスタ 2,394（16%）、BSRAM 46 個中 13 個。32.4MHz のクロックに対し 34.4MHz、27MHz のピクセルクロックに対し 132MHz で、タイミング違反なし。cpu09p のレジスタは多くても 2 クロックに 1 回しか変わらず、`m6809/tn20k_6809.sdc` にそう書いてある。
 
-実機ではまだ動かしていない：ここでは Gowin EDA でのビットストリーム生成をしておらず、Tang Nano 20K でも試していない。最初に確かめるのは SDRAM の読み出しタイミング、BL616 のシリアルのピン（出力 69、入力 70）、タイミング収束（「実機での最初の確認」）。
+HDMI コンソールとシリアルのディスクを入れる前に、6809 の機械を GW2AR-18C にオープンソースのツールで配置配線した結果（`make check6809`。Yosys と nextpnr-himbaechel）：LUT4 8,151（39%）、FF 1,976（12%）、BSRAM 46 個中 7 個、32.4MHz のクロックに対し最大 39.6MHz。68000 の機械のこの確認には sv2v が要る（Yosys は fx68k を読めない）。MiSTeryNano はこの FPGA で Atari ST 一式と一緒に fx68k を 32MHz で動かしている。
+
+実機ではまだ動かしていない：ビットストリームは Gowin EDA で作れるが、Tang Nano 20K では試していない。最初に確かめるのは SDRAM の読み出しタイミング、BL616 のシリアルのピン（出力 69、入力 70）と 921600 ボーでの動作（「実機での最初の確認」）。
 
 ## ビルド
 
@@ -71,7 +75,27 @@ sudo dd if=sd68k.img of=/dev/sdX bs=1M conv=sparse,fsync
 
 ## 使い方
 
+### SD カードなしで NitrOS-9 を動かす（6809）
+
+`host/` は PC 用のプログラム（Rust。Windows と Linux）で、ボードの USB シリアル 1 本でコンソール、ディスク、ICE の中継を兼ねる：
+
+```sh
+cd host && cargo build --release
+./target/release/tn20k --disk ../../rs6809/artifacts/level2/multicomp09-level2.img
+```
+
+ボードを探してリセットし、CamelForth のプロンプトで `NITROS9` を打ち（S2 のあとも同じ）、イメージを SD カードの代わりに見せる。既定は 921600 ボー。ゲストからは同じ SD 制御に見えるので、ROM もドライバもイメージもそのまま使える。書き込みはイメージに残る（`--discard` なら残さない）。壊れた転送や欠けた転送はやり直す。プログラムが止まると、機械は次のディスクアクセスで待ち、再び起動すると続く（`--no-reset`）。S1 で SD カードと 115200 ボーに戻る。ICE はこのプログラムにつなぐ：`rs6809 --fpga tcp:127.0.0.1:6820 --ice`。プロトコルは `common/serial_disk.v` に書いてある。
+
+### 端末、ボタン、LED
+
 コンソールは Tang Nano 20K の USB シリアル（BL616 の 2 つ目のインターフェース。Linux では `/dev/ttyUSB1`）、115200 8N1。端末ソフトでそのまま使える。違いは 1 点だけで、同じポートにデバッガも載るので 0x10（Ctrl-P）は 2 回送り、2 回出る。
+
+### HDMI コンソール（6809）
+
+コンソールの出力は HDMI にも出る：アンバーの 80 桁 25 行、720x480 60Hz（DVI 信号、音声なし）。端末を回路で作ってあるので（`common/term80x25.v`）、NitrOS-9 側のドライバは要らず、USB シリアルと ICE も従来どおり使える。キー入力はこれまでどおりシリアルから：PC の端末ソフトで打つ。
+
+- FF は画面消去（BASIC09 など OS-9 のプログラムの使い方）。VT100/ANSI：カーソルの移動と位置指定、消去、行と文字の挿入・削除、スクロール領域、保存と復元、太字（明るい色）、下線、反転。色は無視し、状態の問い合わせには答えない。
+- 128〜255 はコードページ 437。フォントは Spleen 8x16。別の 8x16 の BDF フォントは `tools/mkfont.py` で変換できる。
 
 S2 で機械をリセット（RAM とカードの中身は残る）。
 
@@ -101,7 +125,7 @@ cd ../rs6809
 make rom6809 && make sim
 cd sim/build
 ./sim_mc09 -s ../../../rs6809/artifacts/nitros9/multicomp09_sd.img              # コンソールはこの端末
-./sim_mc09 -s IMAGE -S ../../tests/nitros9-basic09.tsv -u " 42"                 # スクリプトで 42 まで
+./sim_mc09 -s IMAGE -S ../../tests/nitros9-basic09.tsv -u "42"                  # スクリプトで 42 まで
 ./sim_t68k -s sd68k.img -S ../../tests/fuzix-boot.tsv -u "Welcome to FUZIX"
 ./sim_t68k -s sd68k.img -S ../../tests/fuzix-boot.tsv -B ../../tests/fuzix-tty2.tsv -V "tty2 "   # チャンネル B：-B でスクリプト、-V で停止、-T ポートで telnet
 ./sim_mc09 -s IMAGE -t 6820 &    # シリアルを TCP に：rs6809 --fpga tcp:127.0.0.1:6820 --ice
@@ -109,10 +133,12 @@ cd sim/build
 
 ### 実機での最初の確認
 
-1. カードなしで 6809 のビットストリームを書き、USB シリアルに CamelForth の表示が出ること（出なければピンと BL616 のファームウェア）。
+1. カードなしで 6809 のビットストリームを書き、USB シリアルと HDMI に CamelForth の表示が出ること（出なければピンと BL616 のファームウェア）。
 2. NitrOS-9 のカードを入れて `NITROS9`。読めない、データがおかしいときは、まず SDRAM の読み込みタイミング（`common/sdram.v` の `S_WAIT` の phase 2）。
 3. ICE をつなぐ：`rs6809 --fpga /dev/ttyUSB1 --ice`。
 
 ## ライセンス
+
+コンソールのフォント（`common/font8x16.hex`）は Spleen で、BSD-2-Clause（`common/LICENSE.spleen`）。
 
 GPL-3.0（[LICENSE](../../LICENSE)）。CPU コア（cpu09p、fx68k）と MiSTeryNano の SD 制御（`sd_rw.v`、`sdcmd_ctrl.v`）が GPL-3.0 で、`sim/sdcard.h` の SD カードモデルは MiSTeryNano のものを元にした。Grant Searle の Multicomp と Neal Crook の mem_mapper2 は GPL と両立しないので使わず、Multicomp の装置は rs6809 の仕様から書いた。rs6809 本体は MIT のまま。

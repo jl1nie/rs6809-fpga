@@ -101,6 +101,22 @@ struct Host {
     }
     ~Host() { if (term_saved) tcsetattr(0, TCSANOW, &saved); }
 
+    // The board's answer to a speed change (93 div(2) crc(2), serial_disk.v):
+    // after it, the line changes speed. Returns the new divider or 0.
+    int f_state = 0, f_len = 0, f_n = 0, f_div = 0;
+    uint8_t f_code = 0;
+    int speed_change(uint8_t b) {
+        switch (f_state) {
+        case 0: if (b == 0x10) f_state = 1; break;
+        case 1: f_code = b; f_state = b == 0x10 ? 0 : 2; break;
+        case 2: f_len = b; f_n = 0; f_state = b ? 3 : 0; break;
+        default:
+            if (f_n < 2) f_div = (f_div << 8 | b) & 0xffff;
+            if (++f_n == f_len) { f_state = 0; if (f_code == 0x93) return f_div; }
+        }
+        return 0;
+    }
+
     // a byte from the board
     void from_board(uint8_t b) {
         if (listen_fd >= 0) {

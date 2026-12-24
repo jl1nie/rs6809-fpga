@@ -1,0 +1,15 @@
+[package]
+name = "tn20k"
+version = "0.1.0"
+edition = "2021"
+description = "Console, disk and ICE door for rs6809-fpga over the Tang Nano 20K's USB serial port"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+crossterm = "0.28"
+serialport = { version = "4", default-features = false }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

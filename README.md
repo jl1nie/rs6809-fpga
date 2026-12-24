@@ -6,7 +6,7 @@ The machines of [rs6809](https://github.com/jl1nie/rs6809) on a Sipeed Tang Nano
 
 | Machine | CPU | Memory | Devices | Software |
 |---|---|---|---|---|
-| Multicomp09-compatible | cpu09p (6809), with debug ports | 8 KiB boot ROM, 1 MiB RAM in the SDRAM behind the Multicomp MMU | 6850 ACIA (console), SD controller, 50 Hz timer | NitrOS-9 Level 1 and Level 2 (1 MiB) from the SD card |
+| Multicomp09-compatible | cpu09p (6809), with debug ports | 8 KiB boot ROM, 1 MiB RAM in the SDRAM behind the Multicomp MMU | 6850 ACIA (console: USB serial and 80x25 amber text on HDMI), SD controller, 50 Hz timer | NitrOS-9 Level 1 and Level 2 (1 MiB) from the SD card |
 | Tiny68K-compatible | fx68k (68000), 8 MHz | 8 MiB RAM in the SDRAM, boot ROM at `$FF0000` | MC68681 DUART (console, second port on GPIO), IDE registers on the SD card | FUZIX 0.5 (kernel built for 8 MiB), CP/M-68K 1.3 |
 
 rs6809's machine models are the specification (`src/machine.rs`, `src/m68k/tiny68k.rs`); the hardware follows them. The plan is in [docs/PLAN.md](docs/PLAN.md) (Japanese), the register tables in [docs/spec-6809.md](docs/spec-6809.md) and [docs/spec-68k.md](docs/spec-68k.md).
@@ -19,16 +19,21 @@ Verified in simulation (Verilator, with models of the SDRAM and of an SD card in
 - 6809: NitrOS-9 Level 2 from rs6809's Level 2 disk (`scripts/build-level2-disk.py`) → `mfree` shows `$FFFFF` and 952k free, the same as rs6809 with `--ram-kb 1024`; `cc1 hello.c` compiles with Microware C on the guest and the program prints `Hello from C: 42` (`make test6809l2`).
 - 68000: boot ROM → FUZIX 0.5 kernel built for 8 MiB (`8192KiB total RAM, 8094KiB available to processes`) → `login: root`, shell; CP/M-68K 1.3 from slot 1 → `A>`, `DIR`.
 - 68000: FUZIX's second terminal on DUART channel B (`/dev/tty2`): `login: root` there, and `ps` shows the shell on `tty2` (`make test68k-tty2`).
+- 6809: the HDMI picture: the text read off the simulated 720x480 frames shows the boot, BASIC09 and `mfree`; the terminal gives the same screens as pyte on random ANSI streams, with the picture decoded from the TMDS symbols (`make testterm`).
+- 6809: NitrOS-9 Level 1 from a disk on the PC, without an SD card: boot, writing a file, damaged frames, the PC program killed and restarted, ICE commands at the same time (`make testdisk`).
 - ICE: rs6809 `--fpga tcp:...` against the simulation: console, stop, step, breakpoint in hardware, NitrOS-9 process table (6809) — see `tests/ice_test.py`.
 
-Open-source place and route of the 6809 machine for the GW2AR-18C (`make check6809`; Yosys and nextpnr-himbaechel): 8,151 LUT4 (39%), 1,976 flip-flops (12%), 7 of 46 block RAMs, maximum 39.6 MHz for the 32.4 MHz clock. The 68000 machine needs sv2v for that check (Yosys cannot read fx68k); MiSTeryNano runs fx68k on this FPGA at 32 MHz with a whole Atari ST around it.
+Gowin EDA 1.9.11.03 Education, 6809 machine: 8,664 logic (42%), 2,394 registers (16%), 13 of 46 block RAMs, 34.4 MHz for the 32.4 MHz clock and 132 MHz for the 27 MHz pixel clock, no timing violations. cpu09p's registers change at most every second clock; `m6809/tn20k_6809.sdc` says so.
 
-Not yet run on the board: the bitstreams have not been built with Gowin EDA here, and nothing has been tried on a Tang Nano 20K. Expect to check the SDRAM read timing, the BL616 serial pins (69 out, 70 in) and timing closure first (see "First run on the board").
+Earlier, open-source place and route without the HDMI console and the serial disk for the GW2AR-18C (`make check6809`; Yosys and nextpnr-himbaechel): 8,151 LUT4 (39%), 1,976 flip-flops (12%), 7 of 46 block RAMs, maximum 39.6 MHz for the 32.4 MHz clock. The 68000 machine needs sv2v for that check (Yosys cannot read fx68k); MiSTeryNano runs fx68k on this FPGA at 32 MHz with a whole Atari ST around it.
+
+Not yet run on the board: the bitstreams build with Gowin EDA, but nothing has been tried on a Tang Nano 20K. Expect to check the SDRAM read timing, the BL616 serial pins (69 out, 70 in) and its behaviour at 921600 baud first (see "First run on the board").
 
 ## Layout
 
 ```
-common/   SDRAM controller, UART, the ICE link (console + debugger on one serial port), SD (MiSTeryNano's sd_rw.v), PLL, pins
+host/     the PC program: console, disk, ICE door (Rust)
+common/   the disk on the PC (serial_disk.v), HDMI text console (term80x25.v, tmds_encoder.v, hdmi_out.v, font), SDRAM controller, UART, the ICE link (console + debugger on one serial port), SD (MiSTeryNano's sd_rw.v), PLL, pins
 m6809/    cpu09p_dbg.vhd (cpu09p with debug ports), Multicomp devices, ICE engine (dbg6809.v), SoC, top, build.tcl
 m68k/     fx68k (vendored), DUART, IDE-on-SD bridge, ICE debug unit and engine, SoC, top, build.tcl, rom/ (boot ROM, ICE stub)
 sim/      Verilator testbenches, SDRAM model, SD card model, serial port on stdio or TCP
@@ -82,7 +87,27 @@ Disk writes go to the card. Keep a copy of the images to write back.
 
 ## Using it
 
+### NitrOS-9 without an SD card (6809)
+
+`host/` is a program for the PC (Rust; Windows and Linux) that is console, disk and ICE door at once, over the board's own USB serial port:
+
+```sh
+cd host && cargo build --release
+./target/release/tn20k --disk ../../rs6809/artifacts/level2/multicomp09-level2.img
+```
+
+It finds the board, resets it, types `NITROS9` at the CamelForth prompt (also after S2) and serves the image in place of the SD card, 921600 baud by default. The guest sees the same SD controller, so ROM, drivers and images are unchanged. Writes go to the image (`--discard`: they do not). Damaged or lost transfers are repeated; if the program stops, the machine waits at its next disk access until it runs again (`--no-reset`). S1 returns to the SD card and 115200 baud. The ICE connects to the program: `rs6809 --fpga tcp:127.0.0.1:6820 --ice`. The protocol is described in `common/serial_disk.v`.
+
+### Terminal, buttons and LEDs
+
 The console is the Tang Nano 20K's USB serial port (the BL616's second interface, `/dev/ttyUSB1` on Linux), 115200 8N1. A terminal program works as it is; the one difference is that a byte 0x10 (Ctrl-P) is sent and shown doubled, because the same port also carries the debugger.
+
+### HDMI console (6809)
+
+The console's output also appears on the HDMI connector: 80x25 characters in amber, 720x480 at 60 Hz (DVI signalling, no audio). It is a terminal in hardware (`common/term80x25.v`), so NitrOS-9 needs no driver and the USB serial port and the ICE work as before. The keyboard is still the serial port: type in a terminal program on the PC.
+
+- FF clears the screen, as BASIC09 and other OS-9 programs expect. VT100/ANSI: cursor movement and position, erase, insert/delete of lines and characters, scroll region, save/restore, bold (brighter), underline and reverse. Colours are ignored, and status requests are not answered.
+- Codes 128-255 are code page 437. The font is Spleen 8x16; another 8x16 BDF font can be converted with `tools/mkfont.py`.
 
 S2 resets the machine (RAM and the card keep their contents). LEDs: 6809 — running, stopped by the ICE, SD busy, MMU on, ROM off, console output; 68000 — running, ROM overlay, IDE busy, in the ICE stub, stepping, console output.
 
@@ -112,7 +137,7 @@ How it works: the 6809's cpu09p got ports for its registers, a breakpoint on the
 make rom6809 && make sim
 cd sim/build
 ./sim_mc09 -s ../../../rs6809/artifacts/nitros9/multicomp09_sd.img              # console on this terminal
-./sim_mc09 -s IMAGE -S ../../tests/nitros9-basic09.tsv -u " 42"                 # scripted, stops at 42
+./sim_mc09 -s IMAGE -S ../../tests/nitros9-basic09.tsv -u "42"                  # scripted, stops at 42
 ./sim_t68k -s sd68k.img -S ../../tests/fuzix-boot.tsv -u "Welcome to FUZIX"
 ./sim_t68k -s sd68k.img -S ../../tests/fuzix-boot.tsv -B ../../tests/fuzix-tty2.tsv -V "tty2 "   # channel B: script -B, stop at -V, or -T PORT for telnet
 ./sim_mc09 -s IMAGE -t 6820 &    # serial port on TCP: rs6809 --fpga tcp:127.0.0.1:6820 --ice
@@ -123,10 +148,12 @@ The simulated UART runs at 1 Mbaud (32 clocks per bit) and the 68000 boot ROM ha
 
 ### First run on the board
 
-1. Program the 6809 bitstream with no card: CamelForth must print its banner on the USB serial port (check the pins and the BL616 firmware if not).
+1. Program the 6809 bitstream with no card: CamelForth must print its banner on the USB serial port and on HDMI (check the pins and the BL616 firmware if not).
 2. Insert the NitrOS-9 card, type `NITROS9`. If reads fail or data is wrong, look at the SDRAM read capture (`common/sdram.v`, phase 2 of `S_WAIT`) first.
 3. Connect the ICE: `rs6809 --fpga /dev/ttyUSB1 --ice`.
 
 ## License
+
+The console font (`common/font8x16.hex`) is Spleen, BSD-2-Clause (`common/LICENSE.spleen`).
 
 GPL-3.0 (see [LICENSE](LICENSE)): the CPU cores (cpu09p, fx68k) and MiSTeryNano's SD controller (`sd_rw.v`, `sdcmd_ctrl.v`) are GPL-3.0, and the SD card model in `sim/sdcard.h` is adapted from MiSTeryNano's. Grant Searle's Multicomp files and Neal Crook's mem_mapper2 are not GPL-compatible and are not used; the Multicomp devices were written from rs6809's specification. rs6809 itself stays under the MIT license.

@@ -5,6 +5,8 @@
 //   -S SCRIPT    console script: "wait for<TAB>send" lines (# comments; \# for a prompt with #)
 //   -u TEXT      stop when the console shows TEXT
 //   -c CYCLES    stop after this many clocks
+// With a screen (HAS_VIDEO: the 6809's HDMI console):
+//   -p FILE      at the end, write the picture on the screen to FILE (PPM)
 // With a second serial port (HAS_UART_B: the 68000's DUART channel B):
 //   -B SCRIPT    its script, -V TEXT stop when it shows TEXT, -T PORT on TCP
 // GPL-3.0-or-later.
@@ -12,6 +14,7 @@
 #include <csignal>
 #include "harness.h"
 #include "sdcard.h"
+#include "video.h"
 
 static volatile bool g_stop = false;
 static void on_sig(int) { g_stop = true; }
@@ -21,7 +24,7 @@ int main(int argc, char **argv) {
     const char *image = nullptr, *tcp = nullptr, *script = nullptr, *until = nullptr;
     bool persist = false;
     unsigned long long max_cycles = 0;
-    const char *b_script = nullptr, *b_until = nullptr, *b_tcp = nullptr;
+    const char *b_script = nullptr, *b_until = nullptr, *b_tcp = nullptr, *picture = nullptr;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "-s" && i + 1 < argc) image = argv[++i];
@@ -30,6 +33,7 @@ int main(int argc, char **argv) {
         else if (a == "-S" && i + 1 < argc) script = argv[++i];
         else if (a == "-u" && i + 1 < argc) until = argv[++i];
         else if (a == "-c" && i + 1 < argc) max_cycles = strtoull(argv[++i], nullptr, 0);
+        else if (a == "-p" && i + 1 < argc) picture = argv[++i];
         else if (a == "-B" && i + 1 < argc) b_script = argv[++i];
         else if (a == "-V" && i + 1 < argc) b_until = argv[++i];
         else if (a == "-T" && i + 1 < argc) b_tcp = argv[++i];
@@ -77,7 +81,10 @@ int main(int argc, char **argv) {
         top->sdcmd_in = ci;
         top->sddat_in = di;
         int b = uart.tick(top->uart_tx);
-        if (b >= 0) host.from_board((uint8_t)b);
+        if (b >= 0) {
+            host.from_board((uint8_t)b);
+            if (int d = host.speed_change((uint8_t)b)) uart.div = d;
+        }
         top->uart_rx = uart.line;
         if ((cyc & 1023) == 0) host.poll(uart, cyc);
 #ifdef HAS_UART_B
@@ -94,7 +101,22 @@ int main(int argc, char **argv) {
     }
     fprintf(stderr, "\nsim: %llu clocks, SD reads %llu writes %llu\n", (unsigned long long)cyc,
             (unsigned long long)sd.reads, (unsigned long long)sd.writes);
+    bool video_ok = true;
+#ifdef HAS_VIDEO
+    // The pixel clock only runs here, which keeps the simulation fast: one
+    // frame takes the terminal's state over, the second is the picture.
+    if (picture) for (int pass = 0; pass < 2; pass++) {
+        Frame fr;
+        while (!fr.done) {
+            top->clk = top->pclk = 1; top->eval();
+            top->clk = top->pclk = 0; top->eval();
+            fr.tick(top->rgb, top->hsync, top->vsync, top->de);
+        }
+        if (pass == 1) video_ok = fr.timing_ok() && fr.write(picture);
+    }
+#endif
     top->final();
     delete top;
+    if (!video_ok) return 1;
     return host.done ? 0 : (max_cycles && cyc >= max_cycles ? 2 : 0);
 }
