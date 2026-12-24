@@ -232,6 +232,8 @@ impl Board {
                         continue;
                     }
                 }
+                // What came while the speeds differed is noise, not text.
+                self.console.clear();
                 if reset {
                     self.ask(C_HELLO, &[3], B_HELLO, 600)?;
                 }

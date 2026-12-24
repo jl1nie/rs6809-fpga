@@ -22,7 +22,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, target: aarch64-apple-darwin, name: macos-arm64 }
+          # built on an Intel Mac: the arm64 ones were not to be had for hours
+          - { os: macos-15-intel, target: aarch64-apple-darwin, name: macos-arm64 }
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, name: linux-x64 }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, name: "" }
     runs-on: ${{ matrix.os }}
@@ -39,14 +40,22 @@ jobs:
         env:
           N: tn20k-${{ matrix.name }}
         run: |
-          cargo build --release --locked --features gui --bins
+          rustup target add ${{ matrix.target }}
+          cargo build --release --locked --features gui --bins --target ${{ matrix.target }}
           mkdir -p "$N/LICENSES"
-          cp target/release/tn20k target/release/tn20k-gui "$N/"
+          cp target/${{ matrix.target }}/release/tn20k target/${{ matrix.target }}/release/tn20k-gui "$N/"
           cp ../tools/release-readme-unix.txt "$N/README.txt"
           cp ../LICENSE "$N/LICENSES/GPL-3.0.txt"
           cp ../common/LICENSE.spleen "$N/LICENSES/spleen.txt"
           python3 ../tools/licenses.py ${{ matrix.target }} > "$N/LICENSES/THIRD-PARTY.txt"
-          "$N/tn20k" --help | head -1
+          if [ "$RUNNER_OS" = macOS ]; then
+            # does not run here; Apple silicon only starts signed programs
+            file "$N/tn20k" "$N/tn20k-gui"
+            [ "$(lipo -archs "$N/tn20k")" = arm64 ]
+            codesign -v "$N/tn20k" "$N/tn20k-gui"
+          else
+            "$N/tn20k" --help | head -1
+          fi
           tar czf "../$N.tar.gz" "$N"
       - if: matrix.name != ''
         uses: actions/upload-artifact@v4
