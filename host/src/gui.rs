@@ -2,6 +2,7 @@
 //! the console, and the files inside the images. GPL-3.0-or-later.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod engine;
+mod flashui;
 
 use chrono::{Datelike, Timelike};
 use eframe::egui::{self, vec2, Color32, Key, RichText};
@@ -211,6 +212,7 @@ struct Options {
     start: bool,
     discard: bool,
     files: bool,
+    flash: bool,
     port: Option<String>,
     ice_port: u16,
     typed: Option<String>,
@@ -230,6 +232,8 @@ struct App {
     set_clock: bool,
     text_ends: bool,
     ask: Option<Ask>,
+    flash: Option<flashui::Dialog>,
+    board: flashui::Board,
     message: Option<(bool, String)>,
     /// Images changed here since the machine last booted: it must not go on
     /// with what it remembers of them.
@@ -277,6 +281,8 @@ impl App {
             set_clock: stored("clock").as_deref() != Some("0"),
             text_ends: true,
             ask: None,
+            flash: o.flash.then(|| flashui::Dialog::new(flashui::Board::default())),
+            board: flashui::Board::default(),
             message: None,
             stale: BTreeSet::new(),
             booted: None,
@@ -497,7 +503,7 @@ impl App {
         ui.add_space(6.0);
         ui.heading("Images");
         let mut choose = None;
-        egui::ScrollArea::vertical().max_height((ui.available_height() - 250.0).max(120.0)).show(ui, |ui| {
+        egui::ScrollArea::vertical().max_height((ui.available_height() - 285.0).max(120.0)).show(ui, |ui| {
             if self.items.is_empty() {
                 ui.label("Add a NitrOS-9 image (.img / .dsk), or drop the file here.");
             }
@@ -561,6 +567,9 @@ impl App {
             });
             ui.checkbox(&mut self.set_clock, "Answer the question for the time");
             ui.checkbox(&mut self.slow, "Slow line (115200)");
+            if ui.button("Board flash…").on_hover_text("Write the FPGA's design to the board").clicked() {
+                self.flash = Some(flashui::Dialog::new(self.board));
+            }
         });
         if let Err(e) = &self.engine.shared().ice {
             ui.weak(format!("ICE: {e}"));
@@ -620,7 +629,7 @@ impl App {
         let k = if k * px >= 1.0 && (k * px).fract() < 0.25 { (k * px).floor() / px } else { k };
         let (area, r) = ui.allocate_exact_size(size, egui::Sense::click());
         ui.painter().rect_filled(area, 0.0, Color32::BLACK);
-        if r.clicked() || ui.memory(|m| m.focused().is_none()) && self.ask.is_none() {
+        if r.clicked() || ui.memory(|m| m.focused().is_none()) && self.ask.is_none() && self.flash.is_none() {
             r.request_focus();
         }
         let filter = egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true };
@@ -740,7 +749,7 @@ impl App {
 
     fn dropped(&mut self, ctx: &egui::Context, busy: Option<&str>) {
         let paths: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
-        if paths.is_empty() || self.ask.is_some() {
+        if paths.is_empty() || self.ask.is_some() || self.flash.is_some() {
             return;
         }
         let image = |p: &PathBuf| p.extension().is_some_and(|e| ["img", "dsk", "os9"].iter().any(|x| e.eq_ignore_ascii_case(x)));
@@ -786,6 +795,15 @@ impl eframe::App for App {
             Tab::Files => self.files(ui, busy),
         });
         self.question(&ctx);
+        if let Some(d) = &mut self.flash {
+            // half a design in the flash is of no use: finish first
+            if d.busy() && ctx.input(|i| i.viewport().close_requested()) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            if !d.show(&ctx) {
+                self.flash = None;
+            }
+        }
 
         if let Some((_, s)) = self.typed.take_if(|t| Instant::now() >= t.0) {
             self.engine.send(Cmd::Type(s.replace("\\r", "\r").into_bytes()));
@@ -815,7 +833,7 @@ impl eframe::App for App {
 
 /// tn20k-gui [IMAGE] and, mainly for tests, the options below.
 fn options() -> Result<Options, String> {
-    let mut o = Options { image: None, start: false, discard: false, files: false, port: None, ice_port: 6820, typed: None, screenshot: None, after: 10.0 };
+    let mut o = Options { image: None, start: false, discard: false, files: false, flash: false, port: None, ice_port: 6820, typed: None, screenshot: None, after: 10.0 };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or(format!("{a} needs a value"));
@@ -823,6 +841,7 @@ fn options() -> Result<Options, String> {
             "--start" => o.start = true,
             "--discard" => o.discard = true,
             "--files" => o.files = true,
+            "--flash" => o.flash = true,
             "--port" => o.port = Some(value()?),
             "--ice-port" => o.ice_port = value()?.parse().map_err(|_| "--ice-port: a TCP port")?,
             "--type" => o.typed = Some(value()?),
@@ -881,7 +900,7 @@ mod tests {
     }
 
     fn window(image: &Path, port: Option<String>, files: bool) -> Harness<'static, App> {
-        let o = Options { image: Some(image.to_str().unwrap().into()), start: !files, discard: false, files, port, ice_port: 0, typed: None, screenshot: None, after: 0.0 };
+        let o = Options { image: Some(image.to_str().unwrap().into()), start: !files, discard: false, files, flash: false, port, ice_port: 0, typed: None, screenshot: None, after: 0.0 };
         Harness::builder().with_size([1100.0, 640.0]).build_eframe(|cc| App::new(cc, o))
     }
 
@@ -999,6 +1018,64 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(h.query_by_label_contains("stop it to change files").is_none());
+        drop(h);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn the_flash_is_saved_before_it_is_written() {
+        static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+        let d = temp("flash");
+        let image = d.join("a.dsk");
+        std::fs::write(&image, blank(2880)).unwrap();
+        let mut h = window(&image, None, true);
+        h.state_mut().board = flashui::Board {
+            write: |b, p| {
+                p("Writing", 0.5);
+                LOG.lock().unwrap().push(format!("write {}", b.len()));
+                Ok(())
+            },
+            save: |p| {
+                p("Reading", 0.5);
+                LOG.lock().unwrap().push("save".into());
+                Ok(b"old".to_vec())
+            },
+        };
+        h.run_steps(3);
+        click(&mut h, "Board flash…");
+        let (bits, old) = (d.join("new.bin"), d.join("old.bin"));
+        std::fs::write(&bits, [0xff, 0xff, 0xa5, 0xc3, 0]).unwrap();
+        h.state_mut().flash.as_mut().unwrap().file = Some(bits.clone());
+        h.run_steps(3);
+        click(&mut h, "Write to the board"); // no place for the old contents yet
+        assert!(!h.state().flash.as_ref().unwrap().busy());
+
+        let wait = |h: &mut Harness<App>| {
+            for _ in 0..200 {
+                h.run_steps(1);
+                if !h.state().flash.as_ref().unwrap().busy() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            h.run_steps(2);
+        };
+        h.state_mut().flash.as_mut().unwrap().backup = Some(old.clone());
+        h.run_steps(3);
+        click(&mut h, "Write to the board");
+        wait(&mut h);
+        assert!(h.query_by_label_contains("Done.").is_some());
+        assert_eq!(*LOG.lock().unwrap(), ["save", "write 5"]);
+        assert_eq!(std::fs::read(&old).unwrap(), b"old");
+
+        // a file that is no bitstream: the board is not touched
+        std::fs::write(&bits, "hello").unwrap();
+        click(&mut h, "Write to the board");
+        wait(&mut h);
+        assert!(h.query_by_label_contains("no Gowin bitstream").is_some());
+        assert_eq!(LOG.lock().unwrap().len(), 2);
+        click(&mut h, "Close");
+        assert!(h.state().flash.is_none());
         drop(h);
         std::fs::remove_dir_all(d).unwrap();
     }

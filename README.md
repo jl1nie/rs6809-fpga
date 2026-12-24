@@ -33,7 +33,9 @@ On a Tang Nano 20K (December 24, 2026; the 6809 bitstream loaded into SRAM, no S
 - NitrOS-9 Level 1: a file written with `echo` and a copy of `basic09` (23 KB) are intact after a reset, the copy byte for byte.
 - The console appears in amber on HDMI.
 
-Not yet tried on the board: the SD card, the ICE, starting from flash, and the 68000 machine.
+- `tn20k --write-flash` on Windows: the bitstream written to the flash and read back in 37 s; the FPGA then started from the flash and booted NitrOS-9 Level 2.
+
+Not yet tried on the board: the SD card, the ICE, writing a saved flash back, and the 68000 machine.
 
 ## Layout
 
@@ -43,17 +45,31 @@ common/   the disk on the PC (serial_disk.v), HDMI text console (term80x25.v, tm
 m6809/    cpu09p_dbg.vhd (cpu09p with debug ports), Multicomp devices, ICE engine (dbg6809.v), SoC, top, build.tcl
 m68k/     fx68k (vendored), DUART, IDE-on-SD bridge, ICE debug unit and engine, SoC, top, build.tcl, rom/ (boot ROM, ICE stub)
 sim/      Verilator testbenches, SDRAM model, SD card model, serial port on stdio or TCP
-tools/    patch-cpu09p.py, bin2hex.py, mksd68k.py (68000 SD card image), oss-check.sh
+tools/    make-release.sh, patch-cpu09p.py, bin2hex.py, mksd68k.py (68000 SD card image), oss-check.sh
 examples/ mandelbrot.tsv, a demo for tn20k --script
 tests/    console scripts, ice_test.py
 ```
+
+## Without building anything (Windows)
+
+A [release](https://github.com/jl1nie/rs6809-fpga/releases) has the 6809 machine's bitstream and the PC programs. Neither Gowin EDA nor other tools are needed:
+
+1. Connect the board by USB. Windows installs FTDI's driver by itself when it is online; if no board is found, get it from [FTDI](https://ftdichip.com/drivers/).
+2. In `tn20k-gui`, "Board flash…" saves what is in the board's flash and writes the bitstream there. From then on the board starts as the 6809 machine. The saved file, chosen as the bitstream, puts the old contents back.
+3. Add a disk image and press "Boot".
+
+The same with the command line: `tn20k --save-flash before.bin`, then `tn20k --write-flash rs6809fpga_6809.fs`. For macOS (Apple silicon) and Linux the release has the programs without the bitstream, which is a file of its own there; they write the flash with [openFPGALoader](https://github.com/trabucayre/openFPGALoader). These two have not been tried with a board.
+
+### Disk images
+
+NitrOS-9 carries no explicit licence, so it is not in the release. A Level 1 disk with BASIC09 is in the [NitrOS-9 kit](https://raw.githubusercontent.com/kyo-ta04/nitros9-basic09-starter-kit/bf60370cfa180636cde3ee305d089d94872de82a/nitros9-runtime/NOS9_mc09_basic09.dsk); the Level 2 disk is built in rs6809 with `python3 scripts/build-level2-disk.py --tools`.
 
 ## Building
 
 Tools: Gowin EDA (Education edition is enough, `gw_sh`), Python 3, binutils for m68k (`apt install binutils-m68k-linux-gnu`) for the 68000 ROMs. For the simulation: Verilator 5, GHDL 4 and a C++ compiler.
 
 ```sh
-# 6809: the boot ROM is the NitrOS-9 kit's 6809M.bin (not redistributed; rs6809's setup.sh fetches it)
+# 6809: the boot ROM is CamelForth, the NitrOS-9 kit's 6809M.bin (rs6809's setup.sh fetches it)
 make rom6809 ROM=../rs6809/artifacts/nitros9/6809M.bin
 gw_sh m6809/build.tcl          # impl/pnr/rs6809fpga_6809.fs
 

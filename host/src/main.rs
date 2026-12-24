@@ -40,6 +40,10 @@ rs6809's ICE can be used at the same time:
       --list         list the serial ports
   -h, --help
 
+The board's flash, from which the FPGA starts at power-on:
+      --save-flash FILE    copy all of it to a file (8 MB)
+      --write-flash FILE   replace it: a bitstream (.fs) or a saved copy
+
 Ctrl-] quits. The machine then waits at its next disk access until the
 program runs again (--no-reset to go on), or until S1 on the board gives the
 disk back to the SD card.
@@ -58,6 +62,8 @@ struct Options {
     script: Option<String>,
     until: Option<String>,
     list: bool,
+    save_flash: Option<String>,
+    write_flash: Option<String>,
 }
 
 fn options() -> Result<Options, String> {
@@ -76,6 +82,8 @@ fn options() -> Result<Options, String> {
             "--ice-port" => o.ice_port = Some(value()?.parse().map_err(|_| "--ice-port: a TCP port")?),
             "--script" => o.script = Some(value()?),
             "--until" => o.until = Some(value()?),
+            "--save-flash" => o.save_flash = Some(value()?),
+            "--write-flash" => o.write_flash = Some(value()?),
             "--list" => o.list = true,
             "-h" | "--help" => {
                 print!("{HELP}");
@@ -185,6 +193,33 @@ fn session(board: &mut Board, rx: &Receiver<Input>, typist: &mut Typist, mut clo
     }
 }
 
+fn flash(o: Options) -> Result<(), String> {
+    let mut last = String::new();
+    let mut show = |what: &str, part: f32| {
+        let line = format!("{what} {:.0}%", part * 100.0);
+        if line != last {
+            eprint!("\r{line:30}");
+            last = line;
+        }
+    };
+    if let Some(f) = &o.save_flash {
+        // before the board is touched: never over a file that is there
+        let mut out = std::fs::File::create_new(f).map_err(|e| format!("{f}: {e}"))?;
+        let end = tn20k::flash::save(&mut show).and_then(|d| out.write_all(&d));
+        if end.is_err() {
+            let _ = std::fs::remove_file(f);
+        }
+        end.map_err(|e| e.to_string())?;
+        eprintln!("\r{:30}\n[flash saved to {f}]", "");
+    }
+    if let Some(f) = &o.write_flash {
+        let data = std::fs::read(f).map_err(|e| format!("{f}: {e}"))?;
+        tn20k::flash::write(&data, &mut show).map_err(|e| format!("{f}: {e}"))?;
+        eprintln!("\r{:30}\n[{f} is in the flash; the FPGA started from it]", "");
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let o = options()?;
     if o.list {
@@ -197,6 +232,9 @@ fn run() -> Result<(), String> {
             }
         }
         return Ok(());
+    }
+    if o.save_flash.is_some() || o.write_flash.is_some() {
+        return flash(o);
     }
     let image = match &o.disk {
         Some(d) => Some(Image::open(d, !o.discard).map_err(|e| format!("{d}: {e}"))?),

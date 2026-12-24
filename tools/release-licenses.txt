@@ -1,0 +1,17 @@
+The bitstream (rs6809fpga_6809.fs) and the programs are GPL-3.0-or-later;
+the text is in GPL-3.0.txt. There is no warranty.
+
+Source: https://github.com/jl1nie/rs6809-fpga at tag @TAG@
+(commit @COMMIT@).
+
+In the bitstream:
+- cpu09p, the 6809: (C) 2003-2010 John E. Kent, GPL-3.0-or-later, as changed
+  in m6809/cpu09p_dbg.vhd.
+- SD card controller (sd_rw.v, sdcmd_ctrl.v) from MiSTeryNano, GPL-3.0.
+- The boot ROM: CamelForth for the Motorola 6809, (C) 1995 Bradford J.
+  Rodriguez, GPL-3.0-or-later, as changed for Multicomp09 by Neal Crook
+  (https://github.com/nealcrook/multicomp6809). Its source is in the
+  directory camelforth-6809; the ROM is 6809M.bin there.
+- The console font: Spleen, BSD-2-Clause, spleen.txt.
+
+In the programs: Rust crates, each under its own licence, THIRD-PARTY.txt.

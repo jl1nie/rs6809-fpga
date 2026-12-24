@@ -23,8 +23,9 @@ pub fn find_port() -> Result<String, String> {
         .map_err(|e| e.to_string())?
         .into_iter()
         .filter_map(|p| match p.port_type {
-            serialport::SerialPortType::UsbPort(u) if (u.vid, u.pid) == (0x0403, 0x6010) => {
-                let number: u32 = p.port_name.chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0);
+            // macOS shows each port twice; opening /dev/tty.* would wait for a carrier
+            serialport::SerialPortType::UsbPort(u) if (u.vid, u.pid) == (0x0403, 0x6010) && !p.port_name.starts_with("/dev/tty.") => {
+                let number: u64 = p.port_name.chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0);
                 let uart = u.serial_number.is_some_and(|s| s.ends_with('B'));
                 Some((uart, number, p.port_name))
             }

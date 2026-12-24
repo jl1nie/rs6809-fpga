@@ -2911,6 +2911,7 @@ dependencies = [
  "crossterm",
  "eframe",
  "egui_kittest",
+ "libloading",
  "rfd",
  "serialport",
  "vt100",

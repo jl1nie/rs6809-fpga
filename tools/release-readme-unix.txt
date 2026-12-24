@@ -1,0 +1,26 @@
+NitrOS-9 on a Tang Nano 20K: the PC programs for macOS and Linux
+================================================================
+https://github.com/jl1nie/rs6809-fpga
+
+  tn20k-gui    the window: boots images, shows the console, copies files
+  tn20k        the same for the command line (./tn20k --help)
+
+The bitstream, rs6809fpga_6809.fs, is a separate file of the same release.
+Put it next to the programs. To write it to the board, once, install
+openFPGALoader (macOS: brew install openfpgaloader), then use "Board flash..."
+in tn20k-gui or:
+  ./tn20k --save-flash before.bin
+  ./tn20k --write-flash rs6809fpga_6809.fs
+
+macOS: the programs are not signed. After unpacking, in Terminal:
+  xattr -dr com.apple.quarantine tn20k-macos-arm64
+Linux: your user needs access to the serial port (group dialout) and to USB
+(openFPGALoader's udev rules).
+
+These builds passed their automatic tests but were not tried with a board.
+
+NitrOS-9 is not included; see "Disk images" in the README of the project.
+
+Licence: GPL-3.0-or-later (LICENSES/GPL-3.0.txt), source at the address above.
+The Rust crates inside: LICENSES/THIRD-PARTY.txt. Console font: Spleen,
+LICENSES/spleen.txt.

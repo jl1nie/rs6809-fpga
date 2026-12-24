@@ -1,0 +1,72 @@
+# The PC programs: tests on each system, and what macOS and Linux need for a
+# release. The Windows zip with the bitstream is made by tools/make-release.sh,
+# as Gowin EDA does not run here. Run by hand with a tag, the archives are
+# added to that release.
+name: programs
+
+on:
+  pull_request:
+    paths: ["host/**", "tools/licenses.py", ".github/workflows/programs.yml"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release to add the archives to (empty: only build)"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: aarch64-apple-darwin, name: macos-arm64 }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, name: linux-x64 }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, name: "" }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: host
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev libxkbcommon-dev libwayland-dev
+      - run: cargo test --release --locked --features gui
+      - if: matrix.name != ''
+        env:
+          N: tn20k-${{ matrix.name }}
+        run: |
+          cargo build --release --locked --features gui --bins
+          mkdir -p "$N/LICENSES"
+          cp target/release/tn20k target/release/tn20k-gui "$N/"
+          cp ../tools/release-readme-unix.txt "$N/README.txt"
+          cp ../LICENSE "$N/LICENSES/GPL-3.0.txt"
+          cp ../common/LICENSE.spleen "$N/LICENSES/spleen.txt"
+          python3 ../tools/licenses.py ${{ matrix.target }} > "$N/LICENSES/THIRD-PARTY.txt"
+          "$N/tn20k" --help | head -1
+          tar czf "../$N.tar.gz" "$N"
+      - if: matrix.name != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: tn20k-${{ matrix.name }}
+          path: tn20k-${{ matrix.name }}.tar.gz
+
+  upload:
+    if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          sha256sum *.tar.gz | tee -a "$GITHUB_STEP_SUMMARY"
+          gh release upload "$TAG" *.tar.gz --repo "$GITHUB_REPOSITORY"
