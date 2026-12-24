@@ -44,6 +44,7 @@ m6809/    cpu09p_dbg.vhd (cpu09p with debug ports), Multicomp devices, ICE engin
 m68k/     fx68k (vendored), DUART, IDE-on-SD bridge, ICE debug unit and engine, SoC, top, build.tcl, rom/ (boot ROM, ICE stub)
 sim/      Verilator testbenches, SDRAM model, SD card model, serial port on stdio or TCP
 tools/    patch-cpu09p.py, bin2hex.py, mksd68k.py (68000 SD card image), oss-check.sh
+examples/ mandelbrot.tsv, a demo for tn20k --script
 tests/    console scripts, ice_test.py
 ```
 
@@ -112,6 +113,86 @@ cd host && cargo build --release
 It finds the board, resets it, types `NITROS9` at the CamelForth prompt (also after S2) and serves the image in place of the SD card, 921600 baud by default. The guest sees the same SD controller, so ROM, drivers and images are unchanged. Writes go to the image (`--discard`: they do not). Damaged or lost transfers are repeated; if the program stops, the machine waits at its next disk access until it runs again (`--no-reset`). S1 returns to the SD card and 115200 baud. The ICE connects to the program: `rs6809 --fpga tcp:127.0.0.1:6820 --ice`. The protocol is described in `common/serial_disk.v`.
 
 The Level 2 disk has only a few commands (`echo`, `mfree`, `del`, `basic09`...); the Level 1 image of the kit also has `dir`, `list`, `copy` and `free`.
+
+### Demo: a Mandelbrot set in BASIC09
+
+BASIC09 on NitrOS-9 draws a Mandelbrot set in characters, on the PC's terminal and in amber on HDMI. `tn20k` can do all of it: boot, start BASIC09, type the program in and run it. About 36 seconds on the board:
+
+```sh
+tn20k --disk multicomp09-level2.img --discard --script examples/mandelbrot.tsv --until Ready
+```
+
+`--discard` leaves the disk image as it is. Without `--script` you type it yourself: start `tn20k --disk multicomp09-level2.img`, wait for `OS9:`, and enter (BASIC09 prompts with `B:`, its editor with `E:`):
+
+```text
+OS9:basic09
+B:e mandel
+10 DIM X,Y,I:INTEGER
+20 DIM A,B,T,CA,CB:REAL
+30 FOR Y=-11 TO 11
+40 FOR X=-39 TO 39
+50 CA=X*.0458
+60 CB=Y*.0909
+70 A=CA
+80 B=CB
+90 FOR I=0 TO 15
+100 T=A*A-B*B+CA
+110 B=2.*A*B+CB
+120 A=T
+130 IF A*A+B*B>4. THEN 180
+140 NEXT I
+150 PRINT " ";
+160 GOTO 210
+180 IF I<=9 THEN 200
+190 I=I+7
+200 PRINT CHR$(48+I);
+210 NEXT X
+220 PRINT
+230 NEXT Y
+240 END
+q
+B:run mandel
+```
+
+What the real board drew:
+
+```text
+000000011111111111111111122222233347E7AA322222111100000000000000000000000000000
+000001111111111111111122222222333568DF85433222211111100000000000000000000000000
+0001111111111111111122222223334469      643333222111110000000000000000000000000
+0111111111111111122222223344455679     C765444432211111100000000000000000000000
+11111111111111122222333345C D9B          E 8778D5321111110000000000000000000000
+111111111111222333333344569                    95332111111000000000000000000000
+111111112224444333344456                       75432211111100000000000000000000
+11222222334886569865566A                        E832211111110000000000000000000
+2222233334568D F    D99D                        8532221111111000000000000000000
+22233333466CF         E                         8432221111111000000000000000000
+234444568 FE                                    5432221111111000000000000000000
+                                              864332221111111000000000000000000
+234444568 FE                                    5432221111111000000000000000000
+22233333466CF         E                         8432221111111000000000000000000
+2222233334568D F    D99D                        8532221111111000000000000000000
+11222222334886569865566A                        E832211111110000000000000000000
+111111112224444333344456                       75432211111100000000000000000000
+111111111111222333333344569                    95332111111000000000000000000000
+11111111111111122222333345C D9B          E 8778D5321111110000000000000000000000
+0111111111111111122222223344455679     C765444432211111100000000000000000000000
+0001111111111111111122222223334469      643333222111110000000000000000000000000
+000001111111111111111122222222333568DF85433222211111100000000000000000000000000
+000000011111111111111111122222233347E7AA322222111100000000000000000000000000000
+```
+
+The digits (0-9, then A-F) count the steps until a point escapes; blank points did not in 16. The picture is 79 x 23, so that it stays on the 80x25 screen together with the next prompt. For another part of the set, change the factors in lines 50 and 60 or add an offset, for example `CA=X*.02-.75`.
+
+To keep the program, run `tn20k` without `--discard`, on a copy of the image. In BASIC09, `save` writes it to the disk; after a reset, `load` brings it back (`bye` leaves BASIC09):
+
+```text
+B:save mandel
+B:bye
+OS9:basic09
+B:load mandel
+B:run mandel
+```
 
 ### Terminal, buttons and LEDs
 

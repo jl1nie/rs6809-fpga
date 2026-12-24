@@ -1,0 +1,30 @@
+# A Mandelbrot set in characters, typed into BASIC09 by tn20k --script:
+#   tn20k --disk multicomp09-level2.img --discard --script examples/mandelbrot.tsv --until Ready
+# Each line: wait for<TAB>type. 79 x 23 characters, to fit the 80x25 screen.
+OS9:	basic09
+B:	e mandel
+E:	10 DIM X,Y,I:INTEGER
+E:	20 DIM A,B,T,CA,CB:REAL
+E:	30 FOR Y=-11 TO 11
+E:	40 FOR X=-39 TO 39
+E:	50 CA=X*.0458
+E:	60 CB=Y*.0909
+E:	70 A=CA
+E:	80 B=CB
+E:	90 FOR I=0 TO 15
+E:	100 T=A*A-B*B+CA
+E:	110 B=2.*A*B+CB
+E:	120 A=T
+E:	130 IF A*A+B*B>4. THEN 180
+E:	140 NEXT I
+E:	150 PRINT " ";
+E:	160 GOTO 210
+E:	180 IF I<=9 THEN 200
+E:	190 I=I+7
+E:	200 PRINT CHR$(48+I);
+E:	210 NEXT X
+E:	220 PRINT
+E:	230 NEXT Y
+E:	240 END
+E:	q
+B:	run mandel
