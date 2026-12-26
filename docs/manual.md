@@ -67,6 +67,15 @@ login: root
 # /usr/games/startrek
 ```
 
+**Writing programs.** The disk has the compiler for [ku](https://github.com/jl1nie/turboku), a small language for the 6809, and TurboKu, its editor:
+
+```text
+# cd /usr/src/ku/examples
+# tku hello.ku
+```
+
+F9 compiles, F4 runs, F1 shows the keys, Alt-X ends. Without the editor: `ku hello.ku`, then `./hello`. The compiler is written in ku and its source is on the disk: `sh /usr/src/ku/selfhost.sh` makes it anew with itself, twice, and compares (17 minutes from an SD card). `sh /usr/src/ku/race/race.sh` compiles six programs and runs them against the same ones from GCC. [A tour, in Japanese](https://github.com/jl1nie/turboku/blob/main/DEMO.md). Images of v0.1.2 and before do not have ku.
+
 **Before you stop or reset the machine**, end properly:
 
 ```text

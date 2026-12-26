@@ -21,4 +21,10 @@ Their complete source is fuzix6809-source.tar.gz of the same release:
 https://github.com/EtchedPixels/FUZIX at the commit named in its
 README.rs6809-fpga, with multicomp09.patch.
 
+The ku compiler and TurboKu, on the disk in fuzix6809-system.img: MIT licence,
+TURBOKU-LICENSE.txt. Source: https://github.com/jl1nie/turboku at commit
+@KU@; also on the disk itself, in /usr/src/ku.
+The C programs in /usr/src/ku/race/c are from there too (MIT), linked with
+FUZIX's library (LGPL-2), whose source is in fuzix6809-source.tar.gz.
+
 In the programs: Rust crates, each under its own licence, THIRD-PARTY.txt.

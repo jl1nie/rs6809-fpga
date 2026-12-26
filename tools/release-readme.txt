@@ -6,7 +6,8 @@ https://github.com/jl1nie/rs6809-fpga
                          shows the console, copies files
   tn20k.exe              the same for the command line (tn20k --help)
   rs6809fpga_6809.fs     the 6809 machine for the FPGA (GW2AR-18C)
-  fuzix6809-system.img   FUZIX, a small Unix
+  fuzix6809-system.img   FUZIX, a small Unix, with the ku compiler and
+                         the editor TurboKu
   fuzix6809-games.img    its games, a second disk
   manual.md, manual-ja.md    how to use it all, in English and Japanese
 

@@ -46,13 +46,13 @@ Tang Nano 20K の実機（2026 年 12 月 24 日。6809 のビットストリー
 
 1. ボードを USB でつなぐ。ネットにつながっていれば、FTDI のドライバは Windows が自動で入れる。ボードが見つからないときは [FTDI](https://ftdichip.com/drivers/) から入れる。
 2. `tn20k-gui` の「Board flash…」で、ボードのフラッシュの今の内容を保存し、ビットストリームを書き込む。以後、ボードは電源を入れると 6809 の機械として起動する。保存したファイルをビットストリームとして選べば、元の内容に戻せる。
-3. ディスクイメージを追加して「Boot」を押す。リリースには FUZIX が入っている（`fuzix6809-system.img`。ゲームは 2 台目のディスク）。
+3. ディスクイメージを追加して「Boot」を押す。リリースには、[ku](https://github.com/jl1nie/turboku) コンパイラとエディタ TurboKu を入れた FUZIX がある（`fuzix6809-system.img`。ゲームは 2 台目のディスク）。
 
 コマンドなら `tn20k --save-flash before.bin`、続けて `tn20k --write-flash rs6809fpga_6809.fs`。macOS（Apple Silicon）と Linux 用のプログラムもリリースにある（ビットストリームは別ファイル）。フラッシュへの書き込みには [openFPGALoader](https://github.com/trabucayre/openFPGALoader) を使う。この 2 つはボードでは未確認。
 
 ### ディスクイメージ
 
-6809 の機械用の FUZIX は、ソースと一緒にリリースに入れてある。`sh fuzix6809/build.sh 出力先` で上流のソースから作れる（docker を使い、約 1 分）。FUZIX の Multicomp09 版に、パッチ `fuzix6809/multicomp09.patch` を 1 つ当てたもの。
+6809 の機械用の FUZIX は、ソースと一緒にリリースに入れてある。`sh fuzix6809/build.sh 出力先` で上流のソースから作れる（docker を使い、約 1 分）。FUZIX の Multicomp09 版に、パッチ `fuzix6809/multicomp09.patch` を 1 つ当てたもの。ku と TurboKu は、`tools/make-release.sh` が [turboku](https://github.com/jl1nie/turboku) の `demo/disk.sh` でこのディスクに入れる。
 
 NitrOS-9 にはライセンスの明記がないので、リリースには入れていない。BASIC09 入りの Level 1 のディスクは [NitrOS-9 のキット](https://raw.githubusercontent.com/kyo-ta04/nitros9-basic09-starter-kit/bf60370cfa180636cde3ee305d089d94872de82a/nitros9-runtime/NOS9_mc09_basic09.dsk)にある。Level 2 のディスクは rs6809 で `python3 scripts/build-level2-disk.py --tools` を実行して作る。
 

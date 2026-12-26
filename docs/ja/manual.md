@@ -67,6 +67,15 @@ login: root
 # /usr/games/startrek
 ```
 
+**プログラムを書く：** 6809 用の小さな言語 [ku](https://github.com/jl1nie/turboku) のコンパイラと、そのエディタ TurboKu が入っています。
+
+```text
+# cd /usr/src/ku/examples
+# tku hello.ku
+```
+
+F9 で訳し、F4 で動かします。F1 でキーの一覧が出て、Alt+X で終わります。エディタを使わないときは `ku hello.ku`、続けて `./hello` です。コンパイラは ku で書かれていて、ソースもディスクにあります。`sh /usr/src/ku/selfhost.sh` で、コンパイラが自分自身を 2 回訳して比べます（SD カードで 17 分）。`sh /usr/src/ku/race/race.sh` は、6 つのプログラムをその場で訳し、同じものを GCC で訳した版と競走させます。詳しくは[デモの手順](https://github.com/jl1nie/turboku/blob/main/DEMO.md)へ。v0.1.2 までのイメージには ku が入っていません。
+
 **止める前やリセットする前には**、終了処理をします。
 
 ```text

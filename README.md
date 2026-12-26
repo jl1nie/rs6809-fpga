@@ -60,13 +60,13 @@ A [release](https://github.com/jl1nie/rs6809-fpga/releases) has the 6809 machine
 
 1. Connect the board by USB. Windows installs FTDI's driver by itself when it is online; if no board is found, get it from [FTDI](https://ftdichip.com/drivers/).
 2. In `tn20k-gui`, "Board flash…" saves what is in the board's flash and writes the bitstream there. From then on the board starts as the 6809 machine. The saved file, chosen as the bitstream, puts the old contents back.
-3. Add a disk image and press "Boot". The release has FUZIX: `fuzix6809-system.img`, and its games as a second disk.
+3. Add a disk image and press "Boot". The release has FUZIX with the [ku](https://github.com/jl1nie/turboku) compiler and its editor TurboKu: `fuzix6809-system.img`, and the games as a second disk.
 
 The same with the command line: `tn20k --save-flash before.bin`, then `tn20k --write-flash rs6809fpga_6809.fs`. For macOS (Apple silicon) and Linux the release has the programs without the bitstream, which is a file of its own there; they write the flash with [openFPGALoader](https://github.com/trabucayre/openFPGALoader). These two have not been tried with a board.
 
 ### Disk images
 
-FUZIX for the 6809 machine is in the release, with its source; `sh fuzix6809/build.sh OUTDIR` makes it from upstream's (in docker, about a minute). It is FUZIX's Multicomp09 port with one patch, `fuzix6809/multicomp09.patch`.
+FUZIX for the 6809 machine is in the release, with its source; `sh fuzix6809/build.sh OUTDIR` makes it from upstream's (in docker, about a minute). It is FUZIX's Multicomp09 port with one patch, `fuzix6809/multicomp09.patch`. `tools/make-release.sh` puts ku and TurboKu on that disk with `demo/disk.sh` of [turboku](https://github.com/jl1nie/turboku).
 
 NitrOS-9 carries no explicit licence, so it is not in the release. A Level 1 disk with BASIC09 is in the [NitrOS-9 kit](https://raw.githubusercontent.com/kyo-ta04/nitros9-basic09-starter-kit/bf60370cfa180636cde3ee305d089d94872de82a/nitros9-runtime/NOS9_mc09_basic09.dsk); the Level 2 disk is built in rs6809 with `python3 scripts/build-level2-disk.py --tools`.
 

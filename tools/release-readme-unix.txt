@@ -22,7 +22,8 @@ These builds passed their automatic tests but were not tried with a board.
 If the board was found before and stops answering: unplug its USB cable and
 plug it in again. (Its USB chip can stop; the FPGA is not the cause.)
 
-FUZIX is in fuzix6809.zip of the same release:
+FUZIX, with the ku compiler and the editor TurboKu, is in fuzix6809.zip of the
+same release:
   ./tn20k --disk fuzix6809-system.img --disk2 fuzix6809-games.img
 The manual: https://github.com/jl1nie/rs6809-fpga/blob/main/docs/manual.md
 
