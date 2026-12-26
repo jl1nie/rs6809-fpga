@@ -92,6 +92,11 @@ fn key_bytes(e: &egui::Event) -> Option<(Vec<u8>, bool)> {
             Key::ArrowDown => b"\x1b[B",
             Key::ArrowRight => b"\x1b[C",
             Key::ArrowLeft => b"\x1b[D",
+            Key::Home => b"\x1b[H",
+            Key::End => b"\x1b[F",
+            Key::Insert => b"\x1b[2~",
+            Key::PageUp => b"\x1b[5~",
+            Key::PageDown => b"\x1b[6~",
             k if modifiers.ctrl && !modifiers.alt => {
                 let n = k.name().as_bytes();
                 if n.len() != 1 || !n[0].is_ascii_alphabetic() {
@@ -99,11 +104,44 @@ fn key_bytes(e: &egui::Event) -> Option<(Vec<u8>, bool)> {
                 }
                 return Some((vec![n[0] & 0x1f], false));
             }
-            _ => return None,
+            k => tn20k::link::function_key(k.name().strip_prefix('F')?.parse().ok()?)?,
         },
         _ => return None,
     };
     Some((s.to_vec(), false))
+}
+
+/// The letter or digit of a key pressed with Alt. (Ctrl and Alt together are AltGr.)
+fn alt_char(e: &egui::Event) -> Option<u8> {
+    match e {
+        egui::Event::Key { key, pressed: true, modifiers: m, .. } if m.alt && !m.ctrl => match key.name().as_bytes() {
+            [c] if c.is_ascii_alphanumeric() => Some(if m.shift { *c } else { c.to_ascii_lowercase() }),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What the window's keyboard sends for these events. Alt-F is ESC f, and the
+/// text "f" that egui reports after the key is not sent again.
+fn keys_of(events: &[egui::Event]) -> Vec<(Vec<u8>, bool)> {
+    let mut out = vec![];
+    let mut i = events.iter().peekable();
+    while let Some(e) = i.next() {
+        let Some(c) = alt_char(e) else {
+            out.extend(key_bytes(e));
+            continue;
+        };
+        if let Some(egui::Event::Text(t)) = i.peek() {
+            // another character: the Mac's Option key made it, as @ of Option-L
+            if t.is_ascii() && !t.eq_ignore_ascii_case(&char::from(c).to_string()) {
+                continue;
+            }
+            i.next();
+        }
+        out.push((vec![0x1b, c], false));
+    }
+    out
 }
 
 fn now() -> [u8; 5] {
@@ -763,7 +801,7 @@ impl App {
         let filter = egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true };
         ui.memory_mut(|m| m.set_focus_lock_filter(r.id, filter));
         if r.has_focus() && state == State::Running {
-            for (k, slowly) in ui.input(|i| i.events.iter().filter_map(key_bytes).collect::<Vec<_>>()) {
+            for (k, slowly) in ui.input(|i| keys_of(&i.events)) {
                 self.engine.send(if slowly { Cmd::Type(k) } else { Cmd::Keys(k) });
             }
         }
@@ -1053,6 +1091,31 @@ mod tests {
     }
 
     #[test]
+    fn alt_and_function_keys() {
+        let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        let text = |t: &str| egui::Event::Text(t.into());
+        let sent = |e: &[egui::Event]| keys_of(e).into_iter().flat_map(|k| k.0).collect::<Vec<u8>>();
+        let (none, alt) = (egui::Modifiers::NONE, egui::Modifiers::ALT);
+        // the character comes as a text too, or not
+        assert_eq!(sent(&[key(Key::F, alt), text("f"), key(Key::X, alt), text("x")]), b"\x1bf\x1bx");
+        assert_eq!(sent(&[key(Key::F, alt)]), b"\x1bf");
+        assert_eq!(sent(&[key(Key::F, alt | egui::Modifiers::SHIFT), text("F")]), b"\x1bF");
+        // the Mac's Option key: \u{192} of Option-F, and @ of Option-L in German
+        assert_eq!(sent(&[key(Key::F, alt), text("\u{192}")]), b"\x1bf");
+        assert_eq!(sent(&[key(Key::L, alt), text("@")]), b"@");
+        // without Alt the text alone counts
+        assert_eq!(sent(&[key(Key::F, none), text("f")]), b"f");
+        let names = [Key::F1, Key::F2, Key::F3, Key::F4, Key::F5, Key::F6, Key::F7, Key::F8, Key::F9, Key::F10, Key::F11, Key::F12];
+        for (k, want) in names.iter().zip(["OP", "OQ", "OR", "OS", "[15~", "[17~", "[18~", "[19~", "[20~", "[21~", "[23~", "[24~"]) {
+            assert_eq!(sent(&[key(*k, none)]), format!("\x1b{want}").as_bytes());
+        }
+        for (k, want) in [(Key::Home, "[H"), (Key::End, "[F"), (Key::Insert, "[2~"), (Key::PageUp, "[5~"), (Key::PageDown, "[6~")] {
+            assert_eq!(sent(&[key(k, none)]), format!("\x1b{want}").as_bytes());
+        }
+        assert!(sent(&[key(Key::F13, none)]).is_empty());
+    }
+
+    #[test]
     fn files_go_in_and_out_of_an_image() {
         let d = temp("files");
         let image = d.join("a.dsk");
@@ -1202,12 +1265,16 @@ mod tests {
             key(Key::E, true),
             egui::Event::Copy,
             key(Key::Backspace, false),
+            key(Key::F1, false),
+            key(Key::F10, false),
+            key(Key::Home, false),
+            key(Key::PageDown, false),
         ];
         for e in events {
             h.event(e);
             h.run_steps(2);
         }
-        let want = b"dir\r\t\x1b\x1b[A\x13\x11\x05\x03\x08";
+        let want = b"dir\r\t\x1b\x1b[A\x13\x11\x05\x03\x08\x1bOP\x1b[21~\x1b[H\x1b[6~";
         let got: Vec<u8> = want.iter().map_while(|_| typed.recv_timeout(Duration::from_secs(2)).ok()).collect();
         assert_eq!(got, want);
 

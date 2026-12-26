@@ -193,6 +193,15 @@ impl Clock {
     }
 }
 
+/// What xterm sends for F1 to F12.
+pub fn function_key(n: u8) -> Option<&'static [u8]> {
+    const KEYS: [&[u8]; 12] = [
+        b"\x1bOP", b"\x1bOQ", b"\x1bOR", b"\x1bOS", b"\x1b[15~", b"\x1b[17~", b"\x1b[18~", b"\x1b[19~", b"\x1b[20~", b"\x1b[21~",
+        b"\x1b[23~", b"\x1b[24~",
+    ];
+    KEYS.get(usize::from(n).checked_sub(1)?).copied()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
