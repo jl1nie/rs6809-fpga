@@ -97,6 +97,10 @@ fn key_bytes(e: &egui::Event) -> Option<(Vec<u8>, bool)> {
             Key::Insert => b"\x1b[2~",
             Key::PageUp => b"\x1b[5~",
             Key::PageDown => b"\x1b[6~",
+            k if k.name().len() > 1 && k.name().starts_with('F') => {
+                let n = k.name()[1..].parse().ok()?;
+                return tn20k::link::function_key(n, modifiers.shift, modifiers.alt, modifiers.ctrl).map(|s| (s, false));
+            }
             k if modifiers.ctrl && !modifiers.alt => {
                 let n = k.name().as_bytes();
                 if n.len() != 1 || !n[0].is_ascii_alphabetic() {
@@ -104,7 +108,7 @@ fn key_bytes(e: &egui::Event) -> Option<(Vec<u8>, bool)> {
                 }
                 return Some((vec![n[0] & 0x1f], false));
             }
-            k => tn20k::link::function_key(k.name().strip_prefix('F')?.parse().ok()?)?,
+            _ => return None,
         },
         _ => return None,
     };
@@ -1113,6 +1117,12 @@ mod tests {
             assert_eq!(sent(&[key(k, none)]), format!("\x1b{want}").as_bytes());
         }
         assert!(sent(&[key(Key::F13, none)]).is_empty());
+        // with Ctrl, Alt and Shift, as xterm has it
+        let (ctrl, shift) = (egui::Modifiers::CTRL, egui::Modifiers::SHIFT);
+        for (k, m, want) in [(Key::F9, ctrl, "[20;5~"), (Key::F5, alt, "[15;3~"), (Key::F4, shift, "[1;2S"), (Key::F1, ctrl | alt, "[1;7P")] {
+            assert_eq!(sent(&[key(k, m)]), format!("\x1b{want}").as_bytes());
+        }
+        assert_eq!(sent(&[key(Key::C, ctrl)]), b"\x03");
     }
 
     #[test]

@@ -37,7 +37,7 @@ tn20k --disk multicomp09-level2-tools.img --disk2 data.dsk
 | リセット | Reset | ボードの S2 |
 | 終了 | Stop、またはウィンドウを閉じる | Ctrl-] |
 
-F1〜F12、Home、End、Ins、PgUp、PgDn と、Alt+文字は、xterm と同じコードで届きます（F1 は `ESC O P`、F9 は `ESC [ 2 0 ~`、Alt+F は `ESC f`）。使うかどうかはプログラムしだいです。
+F1〜F12、Home、End、Ins、PgUp、PgDn と、Alt+文字は、xterm と同じコードで届きます（F1 は `ESC O P`、F9 は `ESC [ 2 0 ~`、Alt+F は `ESC f`）。Shift、Alt、Ctrl を付けた F1〜F12 も同じです（Ctrl+F9 は `ESC [ 2 0 ; 5 ~`）。使うかどうかはプログラムしだいです。
 
 マシンのディスクは、このプログラムが受け持っています。プログラムを終えると OS も止まるので、FUZIX は先に終了処理をしてください（後述）。
 
