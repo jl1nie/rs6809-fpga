@@ -20,7 +20,7 @@ On macOS and Linux this needs [openFPGALoader](https://github.com/trabucayre/ope
 
 ## 2. Start a system
 
-1. **Add…** the disk image (or drop the file on the window).
+1. FUZIX of the release is in the list at the first start, with its games as the second disk, if the images are in the directory of `tn20k-gui`: go to 3. For another system, **Add…** its disk image (or drop the file on the window).
 2. Choose a **Second disk**, if you have one.
 3. **Boot**. The program resets the machine, types the word that starts the system (`NITROS9` or `FUZIX`, as the image has it) and answers the questions for the date and time.
 
