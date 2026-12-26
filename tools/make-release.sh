@@ -5,12 +5,15 @@
 # what fuzix6809/build.sh made (FUZIX_OUT). The ku compiler and TurboKu go onto
 # FUZIX's disk from TURBOKU, a clone of https://github.com/jl1nie/turboku, with
 # FUZIX's ucp and fsck (FUZIX_TOOLS, its directory Standalone after a build).
+# FUZIX_SRC is WORK/fuzix6809-source of that build.sh run: its library and docker
+# image make the C programs that ku runs against.
 # DIST: another directory than dist, which is made anew.
 set -eu
 cd "$(dirname "$0")/.."
 V=$1
 KIT=${KIT:-../rs6809/reference/nitros9-basic09-starter-kit}
 FUZIX_OUT=${FUZIX_OUT:?the output directory of fuzix6809/build.sh}
+FUZIX_SRC=${FUZIX_SRC:?WORK/fuzix6809-source of fuzix6809/build.sh}
 TURBOKU=${TURBOKU:-../turboku}
 FUZIX_TOOLS=$(realpath "${FUZIX_TOOLS:-../rs6809/reference/FUZIX/Standalone}")
 DIST=${DIST:-dist}
@@ -20,6 +23,7 @@ FS=impl/pnr/rs6809fpga_6809.fs
 # FUZIX must come from the files here
 for f in build.sh split.py Dockerfile multicomp09.patch; do
 	tar xzOf "$FUZIX_OUT/fuzix6809-source.tar.gz" fuzix6809-source/$f | cmp - fuzix6809/$f
+	cmp "$FUZIX_SRC/$f" fuzix6809/$f
 done
 # the bitstream must be newer than all that goes into it
 NEW=$(find common m6809 -name '*.v' -newer $FS -o -name '*.vhd' -newer $FS -o -name '*.hex' -newer $FS -o -name '*.cst' -newer $FS -o -name '*.sdc' -newer $FS -o -name '*.tcl' -newer $FS)
@@ -63,7 +67,10 @@ mkdir $Z
 cp "$FUZIX_OUT/fuzix6809-games.img" $Z/
 SYS=$(realpath "$FUZIX_OUT/fuzix6809-system.img")
 IMG=$(realpath $Z)/fuzix6809-system.img
-(cd "$TURBOKU" && cargo build --release --locked && sh demo/disk.sh "$SYS" "$FUZIX_TOOLS" "$IMG")
+RACE=$(mktemp -d)
+trap 'rm -rf "$RACE"' EXIT
+sh "$TURBOKU/demo/race/c/build.sh" "$FUZIX_SRC" "$RACE"
+(cd "$TURBOKU" && cargo build --release --locked && sh demo/disk.sh "$SYS" "$FUZIX_TOOLS" "$IMG" "$RACE")
 cp "$TURBOKU/LICENSE" $Z/TURBOKU-LICENSE.txt
 for f in LICENCE CREDITS; do tar xzOf "$FUZIX_OUT/fuzix6809-source.tar.gz" fuzix6809-source/$f > $Z/FUZIX-$f.txt; done
 # the manuals' links to each other, and those into the project
