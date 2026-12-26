@@ -58,10 +58,9 @@ login: root
 # vi /root/memo
 ```
 
-**The games** are on the second disk. Mount it after logging in:
+**The games** are on the second disk. FUZIX mounts it on `/usr/games` when it starts:
 
 ```text
-# mount /dev/hda2 /usr/games
 # ls /usr/games
 # /usr/games/startrek
 ```
@@ -69,11 +68,10 @@ login: root
 **Before you stop or reset the machine**, end properly:
 
 ```text
-# umount /dev/hda2
 # reboot
 ```
 
-When `CamelForth` appears again, everything is on the disk. The program starts FUZIX once more then; press Stop when it asks for the login, or before.
+When `CamelForth` appears again, everything is on both disks. The program starts FUZIX once more then; press Stop when it asks for the login, or before.
 
 **If it was stopped without that**, the next start checks the disk and asks. Answer both questions with `y` and Enter:
 
@@ -83,11 +81,13 @@ Device 0 has fsize = 16384 and isize = 128. Continue? y
 Rebuild free list? y
 ```
 
-It takes about a minute; the machine then starts again by itself. For the games disk the same check is `fsck -a /dev/hda2`, before `mount`.
+It takes about a minute; the machine then starts again by itself. The second disk is checked in the same way, after the questions for the time, and FUZIX then goes on without a new start.
 
-A copy of `fuzix6809-games.img` can also hold your own files.
+A copy of `fuzix6809-games.img` can also hold your own files; as the second disk it is on `/usr/games` too.
 
-This is FUZIX's Multicomp09 port with three changes: the switch of the memory map is safe from interrupts, `reboot` works, and the terminal is set to this console. The change and the build are in [fuzix6809/](../fuzix6809). Some games of FUZIX are left out, as they are not free software or have no licence of their own.
+The images of v0.1.1 and before do not mount the second disk by themselves: there, type `mount /dev/hda2 /usr/games` after logging in.
+
+This is FUZIX's Multicomp09 port with four changes: the switch of the memory map is safe from interrupts, `reboot` works, the terminal is set to this console, and the second disk is mounted at the start. The change and the build are in [fuzix6809/](../fuzix6809). Some games of FUZIX are left out, as they are not free software or have no licence of their own.
 
 ## 4. NitrOS-9
 

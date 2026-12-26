@@ -5,8 +5,8 @@
 #   fuzix6809-games.img       the file system for /usr/games, at $41000
 #   fuzix6809-source.tar.gz   the source it is made from
 # FUZIX is as upstream has it, but for multicomp09.patch: the kernel's memory
-# map switch is safe from interrupts, its reboot (a TODO there) works, and the
-# terminal is this board's.
+# map switch is safe from interrupts, its reboot (a TODO there) works, the
+# terminal is this board's, and the second disk is mounted at the start.
 # FUZIX: a clone of https://github.com/EtchedPixels/FUZIX (default: rs6809's).
 # WORK: where to build (a new directory; about 700 MB).
 set -eu

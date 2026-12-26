@@ -3,6 +3,7 @@
 #   make rom6809 ROM=path/to/6809M.bin   the 6809 boot ROM (NitrOS-9 kit) -> m6809/rom6809.hex
 #   make rom68k                          the 68000 boot ROM and ICE stub   -> m68k/rom/*.hex
 #   make sim                             Verilator models of both machines (sim/build/sim_mc09, sim_t68k)
+#   make testfuzix6809 FUZIX6809=DIR     FUZIX (from fuzix6809/build.sh DIR) mounts its second disk, in the simulation
 #   make testterm                        the HDMI console's terminal against pyte (pip install pyte)
 #   make host                            the PC program (console, disk, ICE door): host/target/release/tn20k
 #   make testdisk                        NitrOS-9 from a disk on the PC, in the simulation
@@ -15,9 +16,10 @@ ROM ?= ../rs6809/artifacts/nitros9/6809M.bin
 SD6809 ?= ../rs6809/artifacts/nitros9/multicomp09_sd.img
 SD6809L2 ?= ../rs6809/artifacts/level2/multicomp09-level2.img
 SD68K ?= sim/build/sd68k.img
+FUZIX6809 ?= dist/fuzix6809
 RS6809 ?= ../rs6809/target/release/rs6809
 
-.PHONY: rom6809 rom68k sim testterm host testdisk test6809 test6809l2 test68k-tty2 check6809 check68k clean gui testhost
+.PHONY: rom6809 rom68k sim testterm host testdisk testfuzix6809 test6809 test6809l2 test68k-tty2 check6809 check68k clean gui testhost
 
 rom6809:
 	python3 tools/bin2hex.py $(ROM) m6809/rom6809.hex 8192
@@ -43,6 +45,11 @@ testdisk: host
 	$(MAKE) -C sim sdisk
 	for s in 1 2 3; do sim/build/sim_sdisk $$s || exit 1; done
 	for t in boot noise write ice; do python3 tests/serial_disk_test.py $$t sim/build/sim_mc09 host/target/release/tn20k $(SD6809) || exit 1; done
+
+# the three at once: each waits for a simulator of its own
+testfuzix6809: host
+	for t in two one dirty; do python3 tests/fuzix_disk_test.py $$t sim/build/sim_mc09 host/target/release/tn20k $(FUZIX6809)/fuzix6809-system.img $(FUZIX6809)/fuzix6809-games.img & p="$$p $$!"; done; \
+	r=0; for i in $$p; do wait $$i || r=1; done; exit $$r
 
 testterm:
 	$(MAKE) -C sim term
