@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use tn20k::board::{Board, Port, BASE_BAUD};
 use tn20k::image::Image;
-use tn20k::link::{find_port, ice_door, load_script, Clock, Input, Typist};
+use tn20k::link::{find_port, function_key, ice_door, load_script, Clock, Input, Typist};
 use tn20k::rbf::{boot_word, new_disk, same_file};
 
 const HELP: &str = "\
@@ -113,6 +113,10 @@ fn key_bytes(k: KeyEvent) -> Option<Input> {
         // Unix terminals report Ctrl-] as Ctrl-5
         KeyCode::Char(']' | '5') if ctrl => return Some(Input::Quit),
         KeyCode::Char(c) if ctrl && c.is_ascii() => return Some(Input::Keys(vec![c as u8 & 0x1f])),
+        // with Ctrl too it is AltGr, and the character is complete
+        KeyCode::Char(c) if c.is_ascii() && k.modifiers.contains(KeyModifiers::ALT) && !k.modifiers.contains(KeyModifiers::CONTROL) => {
+            return Some(Input::Keys(vec![0x1b, c as u8]))
+        }
         KeyCode::Char(c) if c.is_ascii() => return Some(Input::Keys(vec![c as u8])),
         KeyCode::Enter => b"\r",
         KeyCode::Backspace => b"\x08", // what OS-9 deletes with
@@ -123,6 +127,12 @@ fn key_bytes(k: KeyEvent) -> Option<Input> {
         KeyCode::Down => b"\x1b[B",
         KeyCode::Right => b"\x1b[C",
         KeyCode::Left => b"\x1b[D",
+        KeyCode::Home => b"\x1b[H",
+        KeyCode::End => b"\x1b[F",
+        KeyCode::Insert => b"\x1b[2~",
+        KeyCode::PageUp => b"\x1b[5~",
+        KeyCode::PageDown => b"\x1b[6~",
+        KeyCode::F(n) => function_key(n)?,
         _ => return None,
     };
     Some(Input::Keys(s.to_vec()))
@@ -317,5 +327,34 @@ fn main() -> ExitCode {
             eprintln!("tn20k: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_as_xterm_sends_them() {
+        let bytes = |code, m| match key_bytes(KeyEvent::new(code, m)) {
+            Some(Input::Keys(k)) => k,
+            _ => panic!("{code:?} sends nothing"),
+        };
+        let none = KeyModifiers::NONE;
+        assert_eq!(bytes(KeyCode::F(1), none), b"\x1bOP");
+        assert_eq!(bytes(KeyCode::F(4), none), b"\x1bOS");
+        assert_eq!(bytes(KeyCode::F(5), none), b"\x1b[15~");
+        assert_eq!(bytes(KeyCode::F(10), none), b"\x1b[21~");
+        assert_eq!(bytes(KeyCode::F(12), none), b"\x1b[24~");
+        assert!(key_bytes(KeyEvent::new(KeyCode::F(13), none)).is_none());
+        assert_eq!(bytes(KeyCode::Home, none), b"\x1b[H");
+        assert_eq!(bytes(KeyCode::End, none), b"\x1b[F");
+        assert_eq!(bytes(KeyCode::Insert, none), b"\x1b[2~");
+        assert_eq!(bytes(KeyCode::PageUp, none), b"\x1b[5~");
+        assert_eq!(bytes(KeyCode::PageDown, none), b"\x1b[6~");
+        assert_eq!(bytes(KeyCode::Char('f'), KeyModifiers::ALT), b"\x1bf");
+        assert_eq!(bytes(KeyCode::Char('f'), KeyModifiers::CONTROL), b"\x06");
+        // AltGr on Windows
+        assert_eq!(bytes(KeyCode::Char('@'), KeyModifiers::ALT | KeyModifiers::CONTROL), b"@");
     }
 }
