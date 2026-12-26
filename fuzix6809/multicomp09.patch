@@ -120,3 +120,25 @@ index 5b6ea98..42be6c1 100644
 +	:me=\E[m:mr=\E[7m:md=\E[1m:nd=\E[C:rc=\E8:sc=\E7:\
 +	:se=\E[27m:sf=^J:so=\E[7m:sr=\EM:ta=^I:\
 +	:ue=\E[24m:up=\E[A:us=\E[4m:ve=\E[?25h:vi=\E[?25l:
+diff --git a/Standalone/filesystem-src/etc-files/fstab b/Standalone/filesystem-src/etc-files/fstab
+index 4ddbefd..a2eb7bb 100644
+--- a/Standalone/filesystem-src/etc-files/fstab
++++ b/Standalone/filesystem-src/etc-files/fstab
+@@ -1 +1,2 @@
+ $ROOT	/	fuzix	defaults 0 0
++/dev/hda2	/usr/games	fuzix	defaults 0 0
+diff --git a/Standalone/filesystem-src/etc-files/rc b/Standalone/filesystem-src/etc-files/rc
+index 306ae24..e71322d 100644
+--- a/Standalone/filesystem-src/etc-files/rc
++++ b/Standalone/filesystem-src/etc-files/rc
+@@ -3,7 +3,7 @@ fsck -a /
+ setdate
+ remount -n / rw
+ prtroot >/etc/mtab
+-#Uncomment if you have multiple file systems
+-#fsck -a
+-#mount -a
++# The second disk, if there is one: without it, fsck says nothing and mount fails
++fsck -a /usr/games
++mount /usr/games 2>/dev/null
+ >/var/run/utmp

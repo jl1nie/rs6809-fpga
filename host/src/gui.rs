@@ -148,6 +148,7 @@ impl Item {
         (self.about, self.bootable) = match volume {
             Ok(v) => (format!("{}  {}", v.name(), if v.bootable() { "boots" } else { "data only" }), v.bootable()),
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => ("not a disk for NitrOS-9 or FUZIX".into(), false),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => ("the file is not there: Remove it, or Add it where it is".into(), false),
             Err(e) => (e.to_string(), false),
         };
     }
@@ -159,6 +160,44 @@ impl Item {
 
 fn file_name(p: &Path) -> String {
     p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+/// The release's images, beside the program: the system and its second disk.
+const BUNDLED: [&str; 2] = ["fuzix6809-system.img", "fuzix6809-games.img"];
+
+/// The list as it was saved, `here` being the program's directory. For a file
+/// that is gone, one of the same name there is taken, as after a change to a
+/// new release; an empty list starts with the release's images. Also the names
+/// of the files that were replaced.
+fn restore(images: &str, seconds: &str, here: Option<&Path>) -> (Vec<Item>, Vec<String>) {
+    let beside = |name: &str| here.map(|d| d.join(name)).filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned());
+    let place = |p: &str| match Path::new(p).try_exists() {
+        Ok(false) => beside(&file_name(Path::new(p))).unwrap_or(p.into()),
+        _ => p.into(),
+    };
+    let (mut items, mut moved) = (Vec::<Item>::new(), Vec::new());
+    for (keep, old) in images.lines().filter_map(|l| l.split_once('|')) {
+        let path = place(old);
+        if path != old {
+            moved.push(file_name(Path::new(&path)));
+        }
+        if !items.iter().any(|i| i.path == path) {
+            items.push(Item::new(path, keep == "1"));
+        }
+    }
+    for (p, second) in seconds.lines().filter_map(|l| l.split_once('|')) {
+        let (p, second) = (place(p), place(second));
+        if items.iter().any(|i| i.path == second) {
+            items.iter_mut().filter(|i| i.path == p && i.second.is_none()).for_each(|i| i.second = Some(second.clone()));
+        }
+    }
+    if items.is_empty() {
+        items.extend(BUNDLED.iter().filter_map(|n| beside(n)).map(|p| Item::new(p, true)));
+        if let [system, games] = &mut items[..] {
+            system.second = Some(games.path.clone());
+        }
+    }
+    (items, moved)
 }
 
 /// A question over the window.
@@ -276,15 +315,13 @@ impl App {
             s.visuals.selection.stroke.color = BRIGHT;
         });
         let stored = |k: &str| cc.storage.and_then(|s| s.get_string(k));
-        let mut items: Vec<Item> = if o.screenshot.is_some() { String::new() } else { stored("images").unwrap_or_default() }
-            .lines()
-            .filter_map(|l| l.split_once('|').map(|(k, p)| Item::new(p.into(), k == "1")))
-            .collect();
-        for (p, second) in stored("seconds").unwrap_or_default().lines().filter_map(|l| l.split_once('|')) {
-            if items.iter().any(|i| i.path == second) {
-                items.iter_mut().filter(|i| i.path == p).for_each(|i| i.second = Some(second.into()));
-            }
-        }
+        let (mut items, moved) = if o.screenshot.is_some() {
+            Default::default()
+        } else {
+            // with an image named, the list stays as it is
+            let exe = std::env::current_exe().ok().filter(|_| o.image.is_none());
+            restore(&stored("images").unwrap_or_default(), &stored("seconds").unwrap_or_default(), exe.as_deref().and_then(Path::parent))
+        };
         let mut chosen = (!items.is_empty()).then_some(0);
         let full = |p: String| std::path::absolute(&p).map_or(p, |a| a.to_string_lossy().into_owned());
         if let Some(p) = o.image.map(full) {
@@ -312,7 +349,7 @@ impl App {
             ask: None,
             flash: o.flash.then(|| flashui::Dialog::new(flashui::Board::default())),
             board: flashui::Board::default(),
-            message: None,
+            message: (!moved.is_empty()).then(|| (true, format!("Not where it was, so the one beside this program is in the list now: {}", moved.join(", ")))),
             stale: BTreeSet::new(),
             booted: None,
             texture: None,
@@ -1057,6 +1094,45 @@ mod tests {
         assert_eq!(names(&image), ["SRC"]);
         assert!(h.state().stale.contains(image.to_str().unwrap()));
         drop(h);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn the_images_beside_the_program_are_found() {
+        let d = temp("beside");
+        let (old, new) = (d.join("old"), d.join("new"));
+        let path = |d: &Path, n: usize| d.join(BUNDLED[n]).to_str().unwrap().to_string();
+        let list = |items: &[super::Item]| items.iter().map(|i| (i.path.clone(), i.keep, i.second.clone())).collect::<Vec<_>>();
+        for d in [&old, &new] {
+            std::fs::create_dir_all(d).unwrap();
+            (0..2).for_each(|n| std::fs::write(path(d, n), "x").unwrap());
+        }
+        let bundled = vec![(path(&new, 0), true, Some(path(&new, 1))), (path(&new, 1), true, None)];
+        // the first start
+        assert_eq!(list(&restore("", "", Some(&new)).0), bundled);
+        assert!(restore("", "", Some(&d)).0.is_empty() && restore("", "", None).0.is_empty());
+
+        // a file that is there stays in the list, whatever is beside the program
+        let images = format!("0|{}\n1|{}", path(&old, 0), path(&old, 1));
+        let seconds = format!("{}|{}", path(&old, 0), path(&old, 1));
+        let (items, moved) = restore(&images, &seconds, Some(&new));
+        assert_eq!(list(&items), [(path(&old, 0), false, Some(path(&old, 1))), (path(&old, 1), true, None)]);
+        assert!(moved.is_empty());
+
+        // only the games are gone; then both, with the new ones in the list too
+        std::fs::remove_file(path(&old, 1)).unwrap();
+        let (items, moved) = restore(&images, &seconds, Some(&new));
+        assert_eq!(list(&items), [(path(&old, 0), false, Some(path(&new, 1))), (path(&new, 1), true, None)]);
+        assert_eq!(moved, [BUNDLED[1]]);
+        std::fs::remove_file(path(&old, 0)).unwrap();
+        let (items, moved) = restore(&format!("{images}\n1|{}", path(&new, 0)), &seconds, Some(&new));
+        assert_eq!(list(&items), [(path(&new, 0), false, Some(path(&new, 1))), (path(&new, 1), true, None)]);
+        assert_eq!(moved, BUNDLED);
+
+        // nothing to take instead: the list says so
+        let (items, moved) = restore(&images, &seconds, Some(&d));
+        assert_eq!(list(&items), [(path(&old, 0), false, Some(path(&old, 1))), (path(&old, 1), true, None)]);
+        assert!(moved.is_empty() && items[0].about.starts_with("the file is not there"), "{}", items[0].about);
         std::fs::remove_dir_all(d).unwrap();
     }
 

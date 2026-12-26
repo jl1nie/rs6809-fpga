@@ -19,9 +19,10 @@ First time
    With the command line:
      tn20k --save-flash before.bin
      tn20k --write-flash rs6809fpga_6809.fs
-3. "Add..." both fuzix6809 images, click fuzix6809-system.img, choose the
-   other as "Second disk", and press "Boot". Log in as root. The console also
-   appears on HDMI. End with "reboot", then "Stop": see the manual.
+3. Press "Boot": FUZIX is in the list, with its games as "Second disk" (if
+   you had other images in the list, "Add..." the two). Log in as root. The
+   console also appears on HDMI. End with "reboot", then "Stop": see the
+   manual.
 
 If the board was found before and stops answering: unplug its USB cable and
 plug it in again. (Its USB chip can stop; the FPGA is not the cause.)
