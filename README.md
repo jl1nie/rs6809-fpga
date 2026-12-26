@@ -36,7 +36,7 @@ On a Tang Nano 20K (December 24, 2026; the 6809 bitstream loaded into SRAM, no S
 
 - `tn20k --write-flash` on Windows: the bitstream written to the flash and read back in 37 s; the FPGA then started from the flash and booted NitrOS-9 Level 2.
 
-Not yet tried on the board: the SD card, the ICE, writing a saved flash back, and the 68000 machine.
+Not yet tried on the board: the ICE, writing a saved flash back, and the 68000 machine.
 
 ## Layout
 
