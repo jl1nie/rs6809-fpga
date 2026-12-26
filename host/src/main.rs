@@ -132,7 +132,10 @@ fn key_bytes(k: KeyEvent) -> Option<Input> {
         KeyCode::Insert => b"\x1b[2~",
         KeyCode::PageUp => b"\x1b[5~",
         KeyCode::PageDown => b"\x1b[6~",
-        KeyCode::F(n) => function_key(n)?,
+        KeyCode::F(n) => {
+            let m = |m| k.modifiers.contains(m);
+            return function_key(n, m(KeyModifiers::SHIFT), m(KeyModifiers::ALT), m(KeyModifiers::CONTROL)).map(Input::Keys);
+        }
         _ => return None,
     };
     Some(Input::Keys(s.to_vec()))
@@ -346,6 +349,8 @@ mod tests {
         assert_eq!(bytes(KeyCode::F(5), none), b"\x1b[15~");
         assert_eq!(bytes(KeyCode::F(10), none), b"\x1b[21~");
         assert_eq!(bytes(KeyCode::F(12), none), b"\x1b[24~");
+        assert_eq!(bytes(KeyCode::F(9), KeyModifiers::CONTROL), b"\x1b[20;5~");
+        assert_eq!(bytes(KeyCode::F(5), KeyModifiers::ALT), b"\x1b[15;3~");
         assert!(key_bytes(KeyEvent::new(KeyCode::F(13), none)).is_none());
         assert_eq!(bytes(KeyCode::Home, none), b"\x1b[H");
         assert_eq!(bytes(KeyCode::End, none), b"\x1b[F");

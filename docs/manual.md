@@ -37,7 +37,7 @@ tn20k --disk multicomp09-level2-tools.img --disk2 data.dsk
 | Reset | Reset | S2 on the board |
 | End | Stop, or close the window | Ctrl-] |
 
-F1-F12, Home, End, Ins, PgUp, PgDn and Alt with a letter send the codes of xterm (F1 `ESC O P`, F9 `ESC [ 2 0 ~`, Alt-F `ESC f`), for programs that use them.
+F1-F12, Home, End, Ins, PgUp, PgDn and Alt with a letter send the codes of xterm (F1 `ESC O P`, F9 `ESC [ 2 0 ~`, Alt-F `ESC f`), for programs that use them. F1-F12 with Shift, Alt or Ctrl do so too (Ctrl-F9 `ESC [ 2 0 ; 5 ~`).
 
 The program is the machine's disk: the system stops when it ends. Halt FUZIX first (below).
 

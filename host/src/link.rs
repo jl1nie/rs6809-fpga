@@ -193,13 +193,22 @@ impl Clock {
     }
 }
 
-/// What xterm sends for F1 to F12.
-pub fn function_key(n: u8) -> Option<&'static [u8]> {
-    const KEYS: [&[u8]; 12] = [
-        b"\x1bOP", b"\x1bOQ", b"\x1bOR", b"\x1bOS", b"\x1b[15~", b"\x1b[17~", b"\x1b[18~", b"\x1b[19~", b"\x1b[20~", b"\x1b[21~",
-        b"\x1b[23~", b"\x1b[24~",
-    ];
-    KEYS.get(usize::from(n).checked_sub(1)?).copied()
+/// What xterm sends for F1 to F12, alone or with Shift, Alt and Ctrl.
+pub fn function_key(n: u8, shift: bool, alt: bool, ctrl: bool) -> Option<Vec<u8>> {
+    const CODES: [u8; 8] = [15, 17, 18, 19, 20, 21, 23, 24];
+    let with = 1 + u8::from(shift) + 2 * u8::from(alt) + 4 * u8::from(ctrl);
+    let s = match n {
+        1..=4 => {
+            let c = char::from(b'O' + n);
+            if with == 1 { format!("\x1bO{c}") } else { format!("\x1b[1;{with}{c}") }
+        }
+        5..=12 => {
+            let c = CODES[usize::from(n - 5)];
+            if with == 1 { format!("\x1b[{c}~") } else { format!("\x1b[{c};{with}~") }
+        }
+        _ => return None,
+    };
+    Some(s.into_bytes())
 }
 
 #[cfg(test)]
